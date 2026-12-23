@@ -1,0 +1,37 @@
+pkgbase = orbit
+	pkgdesc = Browse, stitch and export 360° camera media
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://github.com/ziyan-junaideen/orbit
+	arch = x86_64
+	license = LicenseRef-All-Rights-Reserved
+	checkdepends = appstream
+	checkdepends = desktop-file-utils
+	checkdepends = shared-mime-info
+	makedepends = cargo
+	makedepends = clang
+	makedepends = nodejs
+	makedepends = npm
+	makedepends = pkgconf
+	depends = cairo
+	depends = dbus
+	depends = ffmpeg
+	depends = gdk-pixbuf2
+	depends = glib2
+	depends = glibc
+	depends = gst-libav
+	depends = gst-plugins-good
+	depends = gtk3
+	depends = libgcc
+	depends = libsoup3
+	depends = libstdc++
+	depends = opencv>=5.1
+	depends = opencv<5.2
+	depends = udisks2
+	depends = webkit2gtk-4.1
+	options = !debug
+	options = !lto
+	source = orbit-0.1.0.tar
+	sha256sums = 22fc76352bf3a066003f9fe40e421345c9b3055e9fb0104fad7554c503a87057
+
+pkgname = orbit

@@ -13,3 +13,5 @@ __pycache__/
 /exports/
 
 /.svelte-kit
+
+/dist/arch/
