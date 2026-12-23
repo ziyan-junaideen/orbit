@@ -17,6 +17,12 @@ The Rust/Tauri application can:
 
 The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
 
+## Omarchy and Arch Linux
+
+See the [Arch packaging guide](packaging/arch/README.md) to build, test and
+install the local x86_64 package. It includes Orbit, both command-line tools
+and desktop integration for INSP and INSV files.
+
 ## Opening files on Linux
 
 Run `orbit` to start with the device browser, or pass one local folder or media file.
