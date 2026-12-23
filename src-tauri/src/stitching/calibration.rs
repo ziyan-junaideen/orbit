@@ -16,6 +16,25 @@ pub(super) struct Calibration {
 }
 
 impl Calibration {
+    pub(super) fn scaled_to(self, (width, height): (u32, u32)) -> Result<Self> {
+        ensure!(
+            width > 0 && width == height.saturating_mul(2),
+            "Unsupported embedded lens layout"
+        );
+        let scale = width as f32 / self.width as f32;
+        let scale_lens = |lens: Lens| Lens {
+            radius: lens.radius * scale,
+            x: lens.x * scale,
+            y: lens.y * scale,
+        };
+        Ok(Self {
+            left: scale_lens(self.left),
+            right: scale_lens(self.right),
+            width,
+            height,
+        })
+    }
+
     pub fn read(source: &[u8]) -> Result<Self> {
         // The original ONE records its lens geometry in the proprietary JPEG trailer.
         let trailer = &source[source.len().saturating_sub(100_000)..];

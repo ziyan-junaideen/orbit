@@ -27,6 +27,20 @@ async fn photo_preview(path: String) -> Result<library::Preview, String> {
 }
 
 #[tauri::command]
+async fn photo_metadata(path: String) -> Result<library::PhotoDetails, String> {
+    spawn_blocking(move || library::photo_metadata(PathBuf::from(path)))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn photo_thumbnail(path: String) -> Result<library::Thumbnail, String> {
+    spawn_blocking(move || library::photo_thumbnail(PathBuf::from(path)))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn panorama_preview(path: String) -> Result<library::Preview, String> {
     spawn_blocking(move || library::panorama_preview(PathBuf::from(path)))
         .await
@@ -42,6 +56,8 @@ pub fn run() {
             mounted_sources,
             list_folder,
             photo_preview,
+            photo_metadata,
+            photo_thumbnail,
             panorama_preview,
             export::export_batch,
             export::cancel_export

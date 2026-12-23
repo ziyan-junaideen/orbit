@@ -45,6 +45,10 @@ impl HorizonFrame {
         let exif = exif::Reader::new()
             .read_from_container(&mut Cursor::new(source))
             .ok()?;
+        Self::from_exif(&exif)
+    }
+
+    pub(super) fn from_exif(exif: &exif::Exif) -> Option<Self> {
         let note = match &exif.get_field(Tag::MakerNote, In::PRIMARY)?.value {
             Value::Undefined(bytes, _) | Value::Byte(bytes) => bytes.as_slice(),
             Value::Ascii(strings) => strings.first()?.as_slice(),

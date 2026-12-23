@@ -1,13 +1,19 @@
-use std::fs;
+mod photo;
+
+use std::fs::{self, File};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{DynamicImage, ImageDecoder, ImageReader, codecs::jpeg::JpegEncoder};
 use serde::Serialize;
 
-use crate::stitching::{StitchOptions, stitch_insp};
+use crate::stitching::{StitchOptions, stitch_embedded_thumbnail, stitch_insp};
+use photo::JpegHeader;
 
 const PANORAMA_PREVIEW_WIDTH: u32 = 3072;
+const THUMBNAIL_WIDTH: u32 = 256;
 const GPANO_NAMESPACE: &str = "http://ns.google.com/photos/1.0/panorama/";
 
 #[derive(Serialize)]
@@ -25,6 +31,29 @@ pub struct Entry {
     path: String,
     kind: MediaKind,
     size: u64,
+    modified_at: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoDetails {
+    dimensions: (u32, u32),
+    capture_date: Option<String>,
+}
+
+impl From<&JpegHeader> for PhotoDetails {
+    fn from(header: &JpegHeader) -> Self {
+        Self {
+            dimensions: header.dimensions,
+            capture_date: header.capture_date(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct Thumbnail {
+    url: String,
+    details: PhotoDetails,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -140,23 +169,33 @@ pub fn list_folder(path: PathBuf) -> Result<Folder, String> {
             continue;
         }
         let file_type = entry.file_type().map_err(|error| error.to_string())?;
-        let (kind, size) = if file_type.is_dir() {
-            (MediaKind::Folder, 0)
-        } else if file_type.is_file() {
-            let Some(kind) = media_kind(&entry_path) else {
+        let (kind, size, modified_at) =
+            if file_type.is_dir() {
+                (MediaKind::Folder, 0, None)
+            } else if file_type.is_file() {
+                let Some(kind) = media_kind(&entry_path) else {
+                    continue;
+                };
+                let metadata = entry.metadata().map_err(|error| error.to_string())?;
+                let modified_at = metadata.modified().ok().and_then(|time| {
+                    match time.duration_since(UNIX_EPOCH) {
+                        Ok(duration) => i64::try_from(duration.as_millis()).ok(),
+                        Err(error) => i64::try_from(error.duration().as_millis())
+                            .ok()
+                            .map(|millis| -millis),
+                    }
+                });
+                (kind, metadata.len(), modified_at)
+            } else {
                 continue;
             };
-            let size = entry.metadata().map_err(|error| error.to_string())?.len();
-            (kind, size)
-        } else {
-            continue;
-        };
         if let Some(entry_path) = entry_path.to_str() {
             entries.push(Entry {
                 name,
                 path: entry_path.to_owned(),
                 kind,
                 size,
+                modified_at,
             });
         }
     }
@@ -208,35 +247,43 @@ fn is_full_panorama(xmp: &[u8], width: u32, height: u32) -> bool {
         })
 }
 
+fn jpeg_data_url(image: &DynamicImage, quality: u8) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    JpegEncoder::new_with_quality(&mut bytes, quality)
+        .encode_image(image)
+        .map_err(|error| error.to_string())?;
+    Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)))
+}
+
 fn encode_preview(
     image: &DynamicImage,
     width: u32,
     height: u32,
     is_panorama: bool,
 ) -> Result<Preview, String> {
-    let mut bytes = Vec::new();
-    JpegEncoder::new_with_quality(&mut bytes, 88)
-        .encode_image(image)
-        .map_err(|error| error.to_string())?;
     Ok(Preview {
-        url: format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)),
+        url: jpeg_data_url(image, 88)?,
         width,
         height,
         is_panorama,
     })
 }
 
-pub fn photo_preview(path: PathBuf) -> Result<Preview, String> {
-    if !matches!(media_kind(&path), Some(MediaKind::Insp | MediaKind::Jpeg)) {
-        return Err("Select an INSP or JPEG photo to preview.".to_owned());
-    }
+fn photo_decoder(path: &Path) -> Result<impl ImageDecoder, String> {
     // Inspect the bytes instead of trusting the proprietary INSP extension.
-    let mut decoder = ImageReader::open(&path)
+    ImageReader::open(path)
         .map_err(|error| error.to_string())?
         .with_guessed_format()
         .map_err(|error| error.to_string())?
         .into_decoder()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())
+}
+
+pub fn photo_preview(path: PathBuf) -> Result<Preview, String> {
+    if !matches!(media_kind(&path), Some(MediaKind::Insp | MediaKind::Jpeg)) {
+        return Err("Select an INSP or JPEG photo to preview.".to_owned());
+    }
+    let mut decoder = photo_decoder(&path)?;
     let (width, height) = decoder.dimensions();
     let is_panorama = media_kind(&path) == Some(MediaKind::Jpeg)
         && decoder
@@ -251,6 +298,81 @@ pub fn photo_preview(path: PathBuf) -> Result<Preview, String> {
         image.thumbnail(1600, 1600)
     };
     encode_preview(&preview, width, height, is_panorama)
+}
+
+pub fn photo_metadata(path: PathBuf) -> Result<PhotoDetails, String> {
+    if !matches!(media_kind(&path), Some(MediaKind::Insp | MediaKind::Jpeg)) {
+        return Err("Select an INSP or JPEG photo to read its metadata.".to_owned());
+    }
+    let mut reader = BufReader::new(File::open(&path).map_err(|error| error.to_string())?);
+    let header = JpegHeader::read(&mut reader).map_err(|error| format!("{error:#}"))?;
+    Ok(PhotoDetails::from(&header))
+}
+
+fn encode_thumbnail(image: &DynamicImage, details: PhotoDetails) -> Result<Thumbnail, String> {
+    Ok(Thumbnail {
+        url: jpeg_data_url(image, 80)?,
+        details,
+    })
+}
+
+pub fn photo_thumbnail(path: PathBuf) -> Result<Thumbnail, String> {
+    let kind = media_kind(&path);
+    if !matches!(kind, Some(MediaKind::Insp | MediaKind::Jpeg)) {
+        return Err("Select an INSP or JPEG photo for a thumbnail.".to_owned());
+    }
+    let mut reader = BufReader::new(File::open(&path).map_err(|error| error.to_string())?);
+    let header = JpegHeader::read(&mut reader).ok();
+    if let Some(header) = &header
+        && let Some(thumbnail) = header.embedded_thumbnail()
+    {
+        if kind == Some(MediaKind::Insp)
+            && let Ok(panorama) = stitch_embedded_thumbnail(
+                &mut reader,
+                &thumbnail.to_rgb8(),
+                header.dimensions,
+                header.exif.as_ref(),
+                THUMBNAIL_WIDTH,
+            )
+        {
+            return encode_thumbnail(
+                &DynamicImage::ImageRgb8(panorama),
+                PhotoDetails::from(header),
+            );
+        }
+        return encode_thumbnail(
+            &thumbnail.thumbnail(THUMBNAIL_WIDTH, THUMBNAIL_WIDTH),
+            PhotoDetails::from(header),
+        );
+    }
+    // Ordinary JPEGs and older files may lack an embedded preview. Decode
+    // their pixels on demand, only for rows near the visible library area.
+    if kind == Some(MediaKind::Insp)
+        && let Some(header) = &header
+        && let Ok(panorama) = stitch_insp(
+            &path,
+            StitchOptions {
+                width: Some(THUMBNAIL_WIDTH),
+                optical_flow: false,
+                ..Default::default()
+            },
+        )
+    {
+        return encode_thumbnail(
+            &DynamicImage::ImageRgb8(panorama),
+            PhotoDetails::from(header),
+        );
+    }
+    let decoder = photo_decoder(&path)?;
+    let details = header
+        .as_ref()
+        .map(PhotoDetails::from)
+        .unwrap_or(PhotoDetails {
+            dimensions: decoder.dimensions(),
+            capture_date: None,
+        });
+    let image = DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
+    encode_thumbnail(&image.thumbnail(THUMBNAIL_WIDTH, THUMBNAIL_WIDTH), details)
 }
 
 pub fn panorama_preview(path: PathBuf) -> Result<Preview, String> {
@@ -302,12 +424,93 @@ mod tests {
             .map(|entry| entry.name.as_str())
             .collect();
         assert_eq!(names, ["DCIM", "photo.insp", "video.INSV"]);
+        assert!(folder.entries[1].modified_at.is_some());
+        let details = photo_metadata(photo.clone()).unwrap();
+        assert_eq!(details.dimensions, (320, 160));
+        assert!(details.capture_date.is_none());
+
+        let thumbnail = photo_thumbnail(photo.clone()).unwrap();
+        let bytes = STANDARD
+            .decode(
+                thumbnail
+                    .url
+                    .strip_prefix("data:image/jpeg;base64,")
+                    .unwrap(),
+            )
+            .unwrap();
+        let thumbnail = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((thumbnail.width(), thumbnail.height()), (256, 128));
 
         let preview = photo_preview(photo).unwrap();
         assert_eq!((preview.width, preview.height), (320, 160));
         assert!(preview.url.starts_with("data:image/jpeg;base64,"));
         assert!(!preview.is_panorama);
         assert!(photo_preview(root.join("video.INSV")).is_err());
+    }
+
+    #[test]
+    fn reads_capture_metadata_and_stitches_the_embedded_thumbnail() {
+        use exif::{Field, In, Tag, Value, experimental::Writer};
+        use image::ImageEncoder;
+        use std::io::{Cursor, Write};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("photo.INSP");
+        let mut thumbnail = Vec::new();
+        let thumbnail_image = RgbImage::from_fn(64, 32, |x, _| {
+            if x < 32 {
+                Rgb([220, 20, 20])
+            } else {
+                Rgb([20, 20, 220])
+            }
+        });
+        JpegEncoder::new_with_quality(&mut thumbnail, 95)
+            .encode_image(&thumbnail_image)
+            .unwrap();
+        let capture = Field {
+            tag: Tag::DateTimeOriginal,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"2018:01:04 09:11:57".to_vec()]),
+        };
+        let mut writer = Writer::new();
+        writer.push_field(&capture);
+        writer.set_jpeg(&thumbnail, In::THUMBNAIL);
+        let mut exif = Cursor::new(Vec::new());
+        writer.write(&mut exif, true).unwrap();
+        // The main image has different colors, so the thumbnail's pixels
+        // verify that the full-resolution JPEG was not used for this render.
+        let mut file = File::create(&path).unwrap();
+        let mut encoder = JpegEncoder::new(&mut file);
+        encoder.set_exif_metadata(exif.into_inner()).unwrap();
+        encoder
+            .encode_image(&RgbImage::from_pixel(320, 160, Rgb([20, 220, 20])))
+            .unwrap();
+        file.write_all(b"n2_80_80_80_0_0_0_80_240_80_0_0_0_320_160\0")
+            .unwrap();
+        fs::write(directory.path().join("broken.jpg"), b"broken JPEG").unwrap();
+
+        let folder = list_folder(directory.path().to_path_buf()).unwrap();
+        assert_eq!(folder.entries.len(), 2);
+        assert!(photo_metadata(directory.path().join("broken.jpg")).is_err());
+        assert!(photo_thumbnail(directory.path().join("broken.jpg")).is_err());
+        let details = photo_metadata(path.clone()).unwrap();
+        assert_eq!(details.capture_date.as_deref(), Some("2018-01-04 09:11:57"));
+        assert_eq!(details.dimensions, (320, 160));
+        let thumbnail = photo_thumbnail(path).unwrap();
+        assert_eq!(thumbnail.details.dimensions, (320, 160));
+        assert_eq!(thumbnail.details.capture_date, details.capture_date);
+        let bytes = STANDARD
+            .decode(
+                thumbnail
+                    .url
+                    .strip_prefix("data:image/jpeg;base64,")
+                    .unwrap(),
+            )
+            .unwrap();
+        let panorama = image::load_from_memory(&bytes).unwrap().into_rgb8();
+        assert_eq!(panorama.dimensions(), (256, 128));
+        assert!(panorama.get_pixel(0, 64)[0] > 180);
+        assert!(panorama.get_pixel(128, 64)[2] > 180);
     }
 
     #[test]
@@ -319,7 +522,13 @@ mod tests {
             .into_iter()
             .find(|source| source.mount_path == mount)
             .expect("mounted camera was not discovered");
+        let start = std::time::Instant::now();
         let folder = list_folder(PathBuf::from(source.browse_path)).unwrap();
+        println!(
+            "Indexed {} library entries in {:.2?}",
+            folder.entries.len(),
+            start.elapsed()
+        );
         assert!(folder.path.ends_with("DCIM/Camera01"));
         let photo = folder
             .entries
@@ -329,6 +538,13 @@ mod tests {
         let preview = photo_preview(PathBuf::from(&photo.path)).unwrap();
         assert!(preview.width > 0 && preview.height > 0);
         assert!(preview.url.starts_with("data:image/jpeg;base64,"));
+        let details = photo_metadata(PathBuf::from(&photo.path)).unwrap();
+        assert_eq!(details.dimensions, (preview.width, preview.height));
+        assert!(details.capture_date.is_some());
+        let start = std::time::Instant::now();
+        let thumbnail = photo_thumbnail(PathBuf::from(&photo.path)).unwrap();
+        assert!(thumbnail.url.starts_with("data:image/jpeg;base64,"));
+        println!("Camera thumbnail generated in {:.2?}", start.elapsed());
         let panorama = panorama_preview(PathBuf::from(&photo.path)).unwrap();
         assert!(panorama.is_panorama);
         assert_eq!((panorama.width, panorama.height), (3072, 1536));

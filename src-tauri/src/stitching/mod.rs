@@ -7,7 +7,7 @@ mod projection;
 
 use std::{
     fs,
-    io::Cursor,
+    io::{Cursor, Read, Seek, SeekFrom},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -114,6 +114,38 @@ fn stitch_bytes_cancellable(
 pub fn stitch_insp(path: &Path, options: StitchOptions) -> Result<RgbImage> {
     let source = fs::read(path).with_context(|| format!("Could not read {}", path.display()))?;
     stitch_bytes(&source, options)
+}
+
+/// Project the camera's small embedded dual-fisheye JPEG using the same
+/// calibration and horizon as the full photo. Read only the calibration
+/// trailer, so visible library rows do not need to decode the main image.
+pub(crate) fn stitch_embedded_thumbnail(
+    reader: &mut (impl Read + Seek),
+    thumbnail: &RgbImage,
+    original_dimensions: (u32, u32),
+    exif: Option<&exif::Exif>,
+    width: u32,
+) -> Result<RgbImage> {
+    let length = reader.seek(SeekFrom::End(0))?;
+    reader.seek(SeekFrom::Start(length.saturating_sub(100_000)))?;
+    let mut trailer = Vec::new();
+    reader.take(100_000).read_to_end(&mut trailer)?;
+    let calibration = Calibration::read(&trailer)?;
+    ensure!(
+        (calibration.width, calibration.height) == original_dimensions,
+        "Source image dimensions do not match lens calibration"
+    );
+    let calibration = calibration.scaled_to(thumbnail.dimensions())?;
+    let horizon = exif.and_then(HorizonFrame::from_exif).unwrap_or_default();
+    projection::render(
+        thumbnail,
+        calibration,
+        width,
+        StitchOptions::default().fov,
+        false,
+        horizon,
+        &AtomicBool::new(false),
+    )
 }
 
 /// Stitch and atomically publish a JPEG with Photo Sphere metadata.

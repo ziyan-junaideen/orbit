@@ -1,22 +1,40 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
   import ExportDialog from "./ExportDialog.svelte";
 
   type Source = { name: string; mountPath: string; browsePath: string };
-  type Entry = { name: string; path: string; kind: "folder" | "insp" | "insv" | "jpeg"; size: number };
+  type PhotoDetails = { dimensions: [number, number]; captureDate: string | null };
+  type Entry = { name: string; path: string; kind: "folder" | "insp" | "insv" | "jpeg"; size: number; modifiedAt: number | null } & Partial<PhotoDetails>;
+  type Thumbnail = { url: string; details: PhotoDetails };
   type Folder = { path: string; parent: string | null; entries: Entry[] };
   type Preview = { url: string; width: number; height: number; isPanorama: boolean };
   type ViewMode = "sphere" | "flat" | "original";
   type PreviewKind = "original" | "panorama";
   type PreviewJob = { request: number; entry: Entry; kind: PreviewKind };
+  type MediaFilter = "all" | "insp" | "jpeg" | "insv";
+  type SortMode = "name-asc" | "name-desc" | "date-desc" | "date-asc" | "size-desc" | "size-asc";
 
   let sources = $state<Source[]>([]);
   let folder = $state<Folder | null>(null);
   let selected = $state<Entry | null>(null);
   const checkedPaths = new SvelteSet<string>();
+  const thumbnails = new SvelteMap<string, string | null>();
+  const thumbnailNodes = new Map<HTMLElement, string>();
+  const visibleThumbnails = new Set<string>();
+  const indexedPaths = new Set<string>();
+  let metadataCount = $state(0);
+  let metadataCursor = 0;
+  const thumbnailCacheLimit = 256;
+  let thumbnailObserver: IntersectionObserver | null = null;
+  let processingLibrary = false;
+  let itemsElement: HTMLDivElement;
+  let search = $state("");
+  let mediaFilter = $state<MediaFilter>("all");
+  let sortMode = $state<SortMode>("name-asc");
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   let exportEntries = $state<Entry[] | null>(null);
   let exportDestination = $state("");
   let original = $state<Preview | null>(null);
@@ -38,8 +56,23 @@
   const previewError = $derived(previewKind === "panorama" ? panoramaError : originalError);
   const loadingPreview = $derived(!!selected && selected.kind !== "insv" && !preview && !previewError);
   const hasPanorama = $derived(selected?.kind === "insp" || original?.isPanorama === true);
+  const filtered = $derived(!!search.trim() || mediaFilter !== "all");
+  const photoEntries = $derived(folder?.entries.filter(entry => entry.kind === "insp" || entry.kind === "jpeg") ?? []);
+  const entriesByPath = $derived(new Map((folder?.entries ?? []).map(entry => [entry.path, entry])));
+  const metadataComplete = $derived(metadataCount === photoEntries.length);
+  const shownEntries = $derived.by(() => {
+    const query = search.trim().toLocaleLowerCase();
+    // Keep date ordering stable during incremental metadata reads, then
+    // switch from filesystem dates to capture dates when indexing finishes.
+    const useCaptureDates = metadataComplete;
+    return (folder?.entries ?? []).filter(entry =>
+      entry.name.toLocaleLowerCase().includes(query) && (entry.kind === "folder" || mediaFilter === "all" || entry.kind === mediaFilter)
+    ).sort((a, b) => compareEntries(a, b, sortMode, useCaptureDates));
+  });
   const inspEntries = $derived(folder?.entries.filter(entry => entry.kind === "insp") ?? []);
+  const shownInspEntries = $derived(shownEntries.filter(entry => entry.kind === "insp"));
   const checkedEntries = $derived(inspEntries.filter(entry => checkedPaths.has(entry.path)));
+  const checkedShownCount = $derived(shownInspEntries.filter(entry => checkedPaths.has(entry.path)).length);
   const exportable = $derived(checkedEntries.length ? checkedEntries : selected?.kind === "insp" ? [selected] : []);
 
   async function refreshSources() {
@@ -56,6 +89,15 @@
     resetPreview();
     selected = null;
     checkedPaths.clear();
+    thumbnails.clear();
+    visibleThumbnails.clear();
+    indexedPaths.clear();
+    metadataCount = 0;
+    metadataCursor = 0;
+    if (path !== folder?.path) {
+      search = "";
+      mediaFilter = "all";
+    }
     expanded = false;
     folderError = "";
     loadingFolder = true;
@@ -65,7 +107,10 @@
     } catch (error) {
       if (request === folderRequest) folderError = String(error);
     } finally {
-      if (request === folderRequest) loadingFolder = false;
+      if (request === folderRequest) {
+        loadingFolder = false;
+        void processLibraryMedia();
+      }
     }
   }
 
@@ -102,8 +147,106 @@
   }
 
   function selectAll(checked: boolean) {
-    checkedPaths.clear();
-    if (checked) for (const entry of inspEntries) checkedPaths.add(entry.path);
+    for (const entry of shownInspEntries) toggleChecked(entry.path, checked);
+  }
+
+  function compareEntries(a: Entry, b: Entry, mode: SortMode, useCaptureDates: boolean) {
+    const nameOrder = collator.compare(a.name, b.name);
+    // Keep subfolders first in every sort order.
+    if (a.kind === "folder" || b.kind === "folder") {
+      if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
+      return mode === "name-desc" ? -nameOrder : nameOrder;
+    }
+    if (mode === "name-desc") return -nameOrder;
+    if (mode === "size-asc" || mode === "size-desc") {
+      return (mode === "size-asc" ? a.size - b.size : b.size - a.size) || nameOrder;
+    }
+    if (mode === "date-asc" || mode === "date-desc") {
+      const aDate = dateValue(a, useCaptureDates), bDate = dateValue(b, useCaptureDates);
+      if (aDate === null) return bDate === null ? nameOrder : 1;
+      if (bDate === null) return -1;
+      return (mode === "date-asc" ? aDate - bDate : bDate - aDate) || nameOrder;
+    }
+    return nameOrder;
+  }
+
+  function dateValue(entry: Entry, useCaptureDates: boolean): number | null {
+    const captured = useCaptureDates && entry.captureDate ? Date.parse(entry.captureDate.replace(" ", "T")) : NaN;
+    return Number.isFinite(captured) ? captured : entry.modifiedAt ?? null;
+  }
+
+  function dateLabel(entry: Entry, detailed = false) {
+    if (entry.captureDate) return detailed ? `Captured ${entry.captureDate}` : entry.captureDate.slice(0, 16);
+    if (entry.modifiedAt != null) {
+      const date = new Date(entry.modifiedAt);
+      return `Modified ${detailed ? date.toLocaleString() : date.toLocaleDateString()}`;
+    }
+    return "";
+  }
+
+  function dimensionsLabel(entry: Entry) {
+    return entry.dimensions ? `${entry.dimensions[0]} × ${entry.dimensions[1]}` : "";
+  }
+
+  function watchThumbnail(node: HTMLElement, path: string) {
+    thumbnailNodes.set(node, path);
+    thumbnailObserver?.observe(node);
+    return () => {
+      thumbnailObserver?.unobserve(node);
+      thumbnailNodes.delete(node);
+      visibleThumbnails.delete(path);
+    };
+  }
+
+  function indexDetails(path: string, details?: PhotoDetails) {
+    const entry = entriesByPath.get(path);
+    if (!entry) return;
+    if (details) Object.assign(entry, details);
+    if (indexedPaths.has(path)) return;
+    indexedPaths.add(path);
+    metadataCount = indexedPaths.size;
+  }
+
+  async function processLibraryMedia() {
+    if (processingLibrary) return;
+    processingLibrary = true;
+    // One background library read at a time. Prioritize nearby thumbnails,
+    // then index the remaining headers for capture-date sorting. Preview
+    // and export requests pause the queue after the current read.
+    try {
+      while (!loadingFolder && !processingPreview && !exportEntries && !expanded) {
+        const request = folderRequest;
+        const thumbnailPath = [...visibleThumbnails].find(path => !thumbnails.has(path));
+        const evict = thumbnails.size >= thumbnailCacheLimit ? [...thumbnails.keys()].find(path => !visibleThumbnails.has(path)) : undefined;
+        if (thumbnailPath && (thumbnails.size < thumbnailCacheLimit || evict)) {
+          if (evict) thumbnails.delete(evict);
+          let result: Thumbnail | null = null;
+          try {
+            result = await invoke<Thumbnail>("photo_thumbnail", { path: thumbnailPath });
+          } catch {
+            // A corrupt or disconnected photo retains its file-type icon.
+          }
+          if (request === folderRequest) {
+            thumbnails.set(thumbnailPath, result?.url ?? null);
+            if (result) indexDetails(thumbnailPath, result.details);
+          }
+          continue;
+        }
+        while (metadataCursor < photoEntries.length && indexedPaths.has(photoEntries[metadataCursor].path)) metadataCursor++;
+        const entry = photoEntries[metadataCursor];
+        if (!entry) break;
+        metadataCursor++;
+        let details: PhotoDetails | undefined;
+        try {
+          details = await invoke<PhotoDetails>("photo_metadata", { path: entry.path });
+        } catch {
+          // Unreadable metadata leaves the filesystem date available.
+        }
+        if (request === folderRequest) indexDetails(entry.path, details);
+      }
+    } finally {
+      processingLibrary = false;
+    }
   }
 
   function changeView(mode: ViewMode) {
@@ -147,6 +290,7 @@
       }
     }
     processingPreview = false;
+    void processLibraryMedia();
   }
 
   function sizeLabel(size: number) {
@@ -156,9 +300,22 @@
   }
 
   onMount(() => {
+    thumbnailObserver = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const path = thumbnailNodes.get(entry.target as HTMLElement);
+        if (!path) continue;
+        if (entry.isIntersecting) visibleThumbnails.add(path);
+        else visibleThumbnails.delete(path);
+      }
+      void processLibraryMedia();
+    }, { root: itemsElement, rootMargin: "200px 0px" });
+    for (const node of thumbnailNodes.keys()) thumbnailObserver.observe(node);
     void refreshSources();
     window.addEventListener("focus", refreshSources);
-    return () => window.removeEventListener("focus", refreshSources);
+    return () => {
+      thumbnailObserver?.disconnect();
+      window.removeEventListener("focus", refreshSources);
+    };
   });
 </script>
 
@@ -204,36 +361,72 @@
             <button class="text-button" disabled={!folder.parent || loadingFolder} onclick={() => folder?.parent && browse(folder.parent)}>↑ Parent folder</button>
             <button class="text-button" disabled={loadingFolder} onclick={() => folder && browse(folder.path)}>Refresh</button>
           </div>
-          {#if inspEntries.length}
-            <label class="select-all"><input type="checkbox" checked={checkedEntries.length === inspEntries.length} indeterminate={checkedEntries.length > 0 && checkedEntries.length < inspEntries.length} disabled={loadingFolder} onchange={event => selectAll(event.currentTarget.checked)} /> Select all INSP photos</label>
+          <div class="library-controls">
+            <input class="search" type="search" aria-label="Search library" placeholder="Search filenames" bind:value={search} disabled={loadingFolder} />
+            <div class="filters">
+              <select aria-label="Media type" bind:value={mediaFilter} disabled={loadingFolder}>
+                <option value="all">All media</option><option value="insp">INSP photos</option><option value="jpeg">JPEG photos</option><option value="insv">INSV videos</option>
+              </select>
+              <select aria-label="Sort library" bind:value={sortMode} disabled={loadingFolder}>
+                <option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option><option value="date-desc">Newest first</option><option value="date-asc">Oldest first</option><option value="size-desc">Largest first</option><option value="size-asc">Smallest first</option>
+              </select>
+            </div>
+          </div>
+          {#if shownInspEntries.length || checkedEntries.length}
+            <div class="selection-actions">
+              {#if shownInspEntries.length}
+                <label class="select-all"><input type="checkbox" checked={checkedShownCount === shownInspEntries.length} indeterminate={checkedShownCount > 0 && checkedShownCount < shownInspEntries.length} disabled={loadingFolder} onchange={event => selectAll(event.currentTarget.checked)} /> {filtered ? "Select shown INSP photos" : "Select all INSP photos"}</label>
+              {/if}
+              {#if checkedEntries.length}<button class="text-button" onclick={() => checkedPaths.clear()}>Clear</button>{/if}
+            </div>
           {/if}
         {/if}
       </div>
       {#if folderError}
         <p class="error" role="alert">{folderError}</p>
       {/if}
-      <div class="items" aria-busy={loadingFolder}>
+      <div class="items" bind:this={itemsElement} aria-busy={loadingFolder}>
         {#if loadingFolder}
           <p class="muted padded">Reading folder…</p>
         {:else if !folder}
           <p class="muted padded">Open a folder or select a mounted device.</p>
         {:else if folder.entries.length === 0}
           <p class="muted padded">No supported media in this folder.</p>
+        {:else if shownEntries.length === 0}
+          <div class="padded"><p class="muted">No matching media.</p><button class="text-button" onclick={() => { search = ""; mediaFilter = "all"; }}>Clear filters</button></div>
         {:else}
-          {#each folder.entries as entry (entry.path)}
+          {#each shownEntries as entry (entry.path)}
             <div class="file-row">
               {#if entry.kind === "insp"}
                 <input class="file-check" type="checkbox" checked={checkedPaths.has(entry.path)} aria-label={`Select ${entry.name} for export`} onchange={event => toggleChecked(entry.path, event.currentTarget.checked)} />
               {:else if inspEntries.length}<span class="selection-spacer" aria-hidden="true"></span>{/if}
               <button class={["file", { active: selected?.path === entry.path }]} onclick={() => select(entry)}>
-                <span class={["file-icon", { directory: entry.kind === "folder" }]} aria-hidden="true">{entry.kind === "folder" ? "DIR" : entry.kind === "jpeg" ? "JPG" : entry.kind.toUpperCase()}</span>
-                <span class="file-label"><strong title={entry.name}>{entry.name}</strong><small>{entry.kind === "folder" ? "Folder" : sizeLabel(entry.size)}</small></span>
+                {#if entry.kind === "insp" || entry.kind === "jpeg"}
+                  <span class="file-thumbnail" {@attach node => watchThumbnail(node, entry.path)} aria-hidden="true">
+                    {#if thumbnails.get(entry.path)}<img src={thumbnails.get(entry.path) ?? ""} alt="" />{:else}<span class="file-icon">{entry.kind === "jpeg" ? "JPG" : "INSP"}</span>{/if}
+                  </span>
+                {:else}
+                  <span class={["file-icon", "file-thumbnail", { directory: entry.kind === "folder" }]} aria-hidden="true">{entry.kind === "folder" ? "DIR" : "INSV"}</span>
+                {/if}
+                <span class="file-label">
+                  <strong title={entry.name}>{entry.name}</strong>
+                  {#if entry.kind === "folder"}<small>Folder</small>{:else}
+                    <small title={`${entry.kind.toUpperCase()} · ${dimensionsLabel(entry) ? `${dimensionsLabel(entry)} px · ` : ""}${sizeLabel(entry.size)}`}>{dimensionsLabel(entry) ? `${dimensionsLabel(entry)} · ` : ""}{sizeLabel(entry.size)}</small>
+                    {#if dateLabel(entry)}<small title={dateLabel(entry, true)}>{dateLabel(entry)}</small>{/if}
+                  {/if}
+                </span>
               </button>
             </div>
           {/each}
         {/if}
       </div>
-      <footer class="browser-footer">{folder ? `${folder.entries.length} items${checkedEntries.length ? ` · ${checkedEntries.length} selected` : ""}` : "No folder selected"}</footer>
+      <footer class="browser-footer">
+        {#if folder}
+          <span>{filtered ? `${shownEntries.length} of ${folder.entries.length}` : folder.entries.length} items</span>
+          {#if checkedEntries.length}<span>{checkedEntries.length} selected{checkedEntries.length > checkedShownCount ? ` (${checkedEntries.length - checkedShownCount} hidden)` : ""}</span>{/if}
+          {#if !metadataComplete && !loadingFolder}<span class="index-status">Reading photo details… {metadataCount}/{photoEntries.length}</span>{/if}
+        {:else}No folder selected{/if}
+      </footer>
     </section>
 
     <main class="viewer" aria-label="Photo preview">
@@ -288,9 +481,10 @@
       {#if selected}
         <div class="photo-info">
           <strong title={selected.name}>{selected.name}</strong>
-          <span>{preview ? `${preview.width} × ${preview.height} px${previewKind === "panorama" ? " preview" : ""} · ` : ""}{sizeLabel(selected.size)}</span>
+          <span>{selected.dimensions ? `${dimensionsLabel(selected)} px · ` : preview && previewKind === "original" ? `${preview.width} × ${preview.height} px · ` : ""}{sizeLabel(selected.size)}</span>
+          {#if dateLabel(selected)}<span>{dateLabel(selected, true)}</span>{/if}
           {#if selected.kind === "insp"}
-            <span class="notice">{viewMode === "original" ? "Original dual-fisheye photo" : "Stitched panorama"}</span>
+            <span class="notice">{viewMode === "original" ? "Original dual-fisheye photo" : `Stitched panorama${preview ? ` · ${preview.width} × ${preview.height} preview` : ""}`}</span>
           {/if}
         </div>
       {/if}
@@ -299,7 +493,7 @@
 </div>
 
 {#if exportEntries}
-  <ExportDialog photos={exportEntries} destination={exportDestination} onDestinationChange={path => exportDestination = path} onClose={() => exportEntries = null} />
+  <ExportDialog photos={exportEntries} destination={exportDestination} onDestinationChange={path => exportDestination = path} onClose={() => { exportEntries = null; void processLibraryMedia(); }} />
 {/if}
 
 <style>
@@ -342,18 +536,29 @@
   .status-dot { background: #88cbb0; width: 7px; height: 7px; border-radius: 50%; }
   .browser { background: #1b2029; border-right: 1px solid #303844; }
   .browser-header { border-bottom: 1px solid #303844; padding: 17px 15px 12px; }
+  .library-controls { display: grid; gap: 7px; margin-top: 10px; }
+  .filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+  .library-controls input, .library-controls select { min-width: 0; width: 100%; font: inherit; font-size: 12px; color: #d8dfe9; border: 1px solid #35404f; border-radius: 5px; background: #11151b; padding: 8px 7px; }
+  .library-controls input::placeholder { color: #98a5b9; }
+  .library-controls input:focus-visible, .library-controls select:focus-visible { outline: 2px solid #8ca9ff; outline-offset: -1px; }
   .path { margin: 10px 0 3px; font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; text-align: left; }
   .items { overflow-y: auto; flex: 1; padding: 8px; }
   .padded { margin: 8px; line-height: 1.6; }
-  .select-all { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; color: #b9c5d8; font-size: 12px; }
+  .selection-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 10px; }
+  .select-all { display: flex; align-items: center; gap: 7px; color: #b9c5d8; font-size: 12px; }
   input[type="checkbox"] { margin: 0; width: 15px; height: 15px; flex-shrink: 0; accent-color: #a9c0ff; cursor: pointer; }
   .file-row { display: flex; align-items: center; gap: 5px; }
   .file-row .file { flex: 1; }
   .file-row .file-check { margin-left: 4px; }
   .selection-spacer { flex: 0 0 19px; }
   .file-icon { display: grid; place-items: center; flex: 0 0 38px; height: 32px; font-size: 10px; letter-spacing: .02em; font-weight: 650; color: #bad0ff; background: #2b364a; border: 1px solid #3e4d67; border-radius: 4px; }
+  .file-thumbnail { display: grid; place-items: center; flex: 0 0 76px; height: 45px; overflow: hidden; border-radius: 4px; background: #11151b; }
+  .file-thumbnail img { width: 100%; height: 100%; object-fit: contain; }
+  .file-thumbnail .file-icon { width: 100%; height: 100%; }
+  .file-icon.file-thumbnail { background: #2b364a; }
   .file-icon.directory { color: #b1d7cd; background: #263c3c; border-color: #3b5351; }
-  .browser-footer { border-top: 1px solid #303844; padding: 11px 15px; color: #98a5b9; font-size: 11px; }
+  .browser-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; border-top: 1px solid #303844; padding: 11px 15px; color: #98a5b9; font-size: 11px; }
+  .index-status { flex-basis: 100%; color: #aec4ff; }
   .viewer { background: #11151b; }
   .viewer-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 59px; padding: 10px 20px; border-bottom: 1px solid #303844; }
   .viewer-actions { display: flex; align-items: center; gap: 9px; }
@@ -377,5 +582,5 @@
   .photo-info strong { color: #e1e6ef; font-size: 13px; }
   .notice { color: #aec4ff; }
   .error { color: #ffb4a9; overflow-wrap: anywhere; padding: 7px 12px; }
-  @media (max-width: 900px) { .workspace { grid-template-columns: 160px 238px minmax(0, 1fr); } .subtitle { display: none; } .brand { margin-right: auto; } .canvas { padding: 12px; } .canvas.spherical { padding: 0; } .viewer-header { padding-inline: 12px; } }
+  @media (max-width: 900px) { .workspace { grid-template-columns: 160px 238px minmax(0, 1fr); } .subtitle { display: none; } .brand { margin-right: auto; } .canvas { padding: 12px; } .canvas.spherical { padding: 0; } .viewer-header { padding-inline: 12px; } .file-thumbnail { flex-basis: 58px; height: 40px; } }
 </style>

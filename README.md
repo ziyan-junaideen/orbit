@@ -9,12 +9,20 @@ Orbit is a desktop workspace for 360° camera media on Linux. The goal is to bro
 The Rust/Tauri application can:
 
 - Discover mounted media under the conventional Linux desktop mount directories and open an attached camera's `DCIM` folder directly.
-- Browse a local folder and list INSP, INSV and JPEG media.
+- Browse local folders with lazily loaded photo thumbnails, dimensions, capture dates, filename search, media-type filters and name/date/size sorting.
 - Decode INSP and JPEG photos on a background Rust thread and show their original image and dimensions.
 - Automatically stitch an INSP into a 3072 × 1536 interactive panorama. View complete JPEG photo spheres directly using their GPano metadata.
 - Export single or multiple original Insta360 ONE INSP photos into full-resolution JPEG photo spheres, with background processing, cancellation, per-photo results and safe retries. The native command-line tool uses the same processing engine.
 
 USB hotplug monitoring and video playback are planned. The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
+
+## Browsing the library
+
+Open a camera or folder to list its media immediately. Orbit loads thumbnails near the visible rows, generating small horizon-level panoramas from the original ONE's embedded dual-fisheye JPEG previews whenever possible. Other photos use their embedded JPEG preview or a reduced image decoded on demand. A bounded in-memory thumbnail cache keeps scrolling responsive.
+
+Photo dimensions and the EXIF capture date as recorded by the camera are read from JPEG headers in the background. Files without capture metadata show their filesystem modification date. Use the search field, media-type filter and sort menu to find photos by name, date or size. Date sorting starts with filesystem dates while indexing and switches to capture dates as soon as indexing is complete.
+
+Checking **Select shown INSP photos** with a filter active selects all matching INSP files in the filtered list. Previously checked photos remain selected across filters, with the number of hidden selections shown in the library footer. Use **Clear** to clear the entire selection.
 
 ## Interactive preview
 
@@ -26,7 +34,7 @@ Preview stitching runs on a background Rust thread. Rapid selection changes reta
 
 ## Exporting photos
 
-Preview an INSP and select **Export photo**, or use the checkboxes in the library to select multiple INSP files. **Select all INSP photos** selects every INSP in the current folder. Use the export button and pick a destination folder using the native folder dialog.
+Preview an INSP and select **Export photo**, or use the checkboxes in the library to select multiple INSP files. **Select all INSP photos** selects every INSP in the current unfiltered folder. Use the export button and pick a destination folder using the native folder dialog.
 
 Orbit exports each selected photo at its original resolution and automatically levels its horizon. The output uses the original filename with a `.jpg` extension, retaining capture EXIF and Photo Sphere XMP for interactive viewers such as Google Photos. Existing destination files are protected.
 
