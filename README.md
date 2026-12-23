@@ -8,15 +8,17 @@ Orbit is a desktop workspace for 360° camera media on Linux. The goal is to bro
 
 The Rust/Tauri application can:
 
-- Discover mounted media under the conventional Linux desktop mount directories and open an attached camera's `DCIM` folder directly.
+- Detect USB cameras and removable storage automatically using UDisks2 and Linux mount information. Mount connected storage from the sidebar and open an attached camera's `DCIM` folder directly.
 - Browse local folders with lazily loaded photo thumbnails, dimensions, capture dates, filename search, media-type filters and name/date/size sorting.
 - Decode INSP and JPEG photos on a background Rust thread and show their original image and dimensions.
 - Automatically stitch an INSP into a 3072 × 1536 interactive panorama. View complete JPEG photo spheres directly using their GPano metadata.
 - Export single or multiple original Insta360 ONE INSP photos into full-resolution JPEG photo spheres, with background processing, cancellation, per-photo results and safe retries. The native command-line tool uses the same processing engine.
 
-USB hotplug monitoring and video playback are planned. The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
+Video playback is planned. The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
 
 ## Browsing the library
+
+Connect a camera in USB disk mode or insert a memory card. The Devices sidebar updates automatically as storage is connected, mounted or removed. Select a mounted device to browse it, or select **Click to mount** to mount a connected USB filesystem through UDisks2. On Linux desktops without UDisks2, Orbit still detects changes in the conventional mount directories. Removing the storage being browsed clears the library and preview, and interrupts an active export using that storage while keeping completed results.
 
 Open a camera or folder to list its media immediately. Orbit loads thumbnails near the visible rows, generating small horizon-level panoramas from the original ONE's embedded dual-fisheye JPEG previews whenever possible. Other photos use their embedded JPEG preview or a reduced image decoded on demand. A bounded in-memory thumbnail cache keeps scrolling responsive.
 

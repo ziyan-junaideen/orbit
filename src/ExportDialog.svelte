@@ -13,9 +13,10 @@
     | { type: "started"; index: number }
     | { type: "finished"; index: number; result: ExportResult };
 
-  let { photos, destination, onDestinationChange, onClose }: {
+  let { photos, destination, deviceRemoved, onDestinationChange, onClose }: {
     photos: Photo[];
     destination: string;
+    deviceRemoved: boolean;
     onDestinationChange: (path: string) => void;
     onClose: () => void;
   } = $props();
@@ -39,6 +40,16 @@
 
   onMount(() => dialog.showModal());
 
+  // Wait for native progress before cancelling so the export worker has
+  // registered its cancellation token. Preserve completed results in the dialog.
+  $effect(() => {
+    if (deviceRemoved && running && started) {
+      untrack(() => {
+        if (!stopping) void stopExport();
+      });
+    }
+  });
+
   async function chooseDestination() {
     choosing = true;
     error = "";
@@ -56,7 +67,7 @@
   }
 
   async function startExport() {
-    if (running || choosing || !folder || !remaining) return;
+    if (deviceRemoved || running || choosing || !folder || !remaining) return;
     const pending = items.filter(item => item.result.status !== "exported");
     for (const item of pending) item.result = { status: "pending" };
     const request = ++run;
@@ -167,7 +178,8 @@
   </div>
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if attempted && !running && remaining > 0}<p class="retry-note">You can change the destination and retry unfinished photos. Completed exports will be kept.</p>{/if}
+  {#if deviceRemoved}<p class="error" role="alert">Export storage was disconnected or unmounted. Completed exports are kept. Reconnect the storage and select your photos again.</p>{/if}
+  {#if attempted && !running && remaining > 0 && !deviceRemoved}<p class="retry-note">You can change the destination and retry unfinished photos. Completed exports will be kept.</p>{/if}
 
   <footer>
     {#if running}
@@ -175,7 +187,7 @@
     {:else}
       <button class="secondary" disabled={choosing} onclick={closeDialog}>{attempted ? "Close" : "Cancel"}</button>
       {#if remaining > 0}
-        <button class="primary" disabled={!folder || choosing} onclick={startExport}>{attempted ? `Retry ${remaining} ${remaining === 1 ? "photo" : "photos"}` : `Export ${remaining === 1 ? "photo" : `${remaining} photos`}`}</button>
+        <button class="primary" disabled={!folder || choosing || deviceRemoved} onclick={startExport}>{attempted ? `Retry ${remaining} ${remaining === 1 ? "photo" : "photos"}` : `Export ${remaining === 1 ? "photo" : `${remaining} photos`}`}</button>
       {/if}
     {/if}
   </footer>

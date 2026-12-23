@@ -33,6 +33,9 @@ clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 roxmltree = "0.21"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = "0.9"
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1

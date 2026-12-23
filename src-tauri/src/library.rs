@@ -18,14 +18,6 @@ const GPANO_NAMESPACE: &str = "http://ns.google.com/photos/1.0/panorama/";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Source {
-    name: String,
-    mount_path: String,
-    browse_path: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Entry {
     name: String,
     path: String,
@@ -89,70 +81,6 @@ fn media_kind(path: &Path) -> Option<MediaKind> {
         "jpg" | "jpeg" => Some(MediaKind::Jpeg),
         _ => None,
     }
-}
-
-// mountinfo escapes whitespace and backslashes with octal sequences.
-fn decode_mount_path(value: &str) -> String {
-    value
-        .replace("\\040", " ")
-        .replace("\\011", "\t")
-        .replace("\\012", "\n")
-        .replace("\\134", "\\")
-}
-
-fn discover_sources(mountinfo: &str) -> Vec<Source> {
-    let mut sources = Vec::new();
-    for line in mountinfo.lines() {
-        let Some(value) = line.split_whitespace().nth(4) else {
-            continue;
-        };
-        let mount_path = decode_mount_path(value);
-        let path = Path::new(&mount_path);
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        // Desktop automounters normally mount devices under these directories.
-        if !path.starts_with("/run/media") && !path.starts_with("/media") {
-            continue;
-        }
-        if !path.is_dir()
-            || sources
-                .iter()
-                .any(|source: &Source| source.mount_path == mount_path)
-        {
-            continue;
-        }
-        let dcim = path.join("DCIM");
-        let camera = dcim.join("Camera01");
-        let is_camera = camera.is_dir();
-        let browse_path = if is_camera {
-            camera
-        } else if dcim.is_dir() {
-            dcim
-        } else {
-            path.to_path_buf()
-        };
-        sources.push(Source {
-            name: if is_camera {
-                format!("Camera ({name})")
-            } else {
-                name.to_owned()
-            },
-            mount_path,
-            browse_path: browse_path.to_string_lossy().into_owned(),
-        });
-    }
-    sources.sort_by_cached_key(|source| source.name.to_lowercase());
-    sources
-}
-
-pub fn mounted_sources() -> Result<Vec<Source>, String> {
-    if !cfg!(target_os = "linux") {
-        return Ok(Vec::new());
-    }
-    let mountinfo =
-        fs::read_to_string("/proc/self/mountinfo").map_err(|error| error.to_string())?;
-    Ok(discover_sources(&mountinfo))
 }
 
 pub fn list_folder(path: PathBuf) -> Result<Folder, String> {
@@ -517,13 +445,13 @@ mod tests {
     #[ignore = "requires a mounted Insta360 camera; set ORBIT_CAMERA_MOUNT"]
     fn connected_camera_smoke_test() {
         let mount = std::env::var("ORBIT_CAMERA_MOUNT").expect("set ORBIT_CAMERA_MOUNT");
-        let source = mounted_sources()
+        let source = crate::devices::sources()
             .unwrap()
             .into_iter()
-            .find(|source| source.mount_path == mount)
+            .find(|source| source.mount_path.as_deref() == Some(mount.as_str()))
             .expect("mounted camera was not discovered");
         let start = std::time::Instant::now();
-        let folder = list_folder(PathBuf::from(source.browse_path)).unwrap();
+        let folder = list_folder(PathBuf::from(source.browse_path.unwrap())).unwrap();
         println!(
             "Indexed {} library entries in {:.2?}",
             folder.entries.len(),
@@ -602,17 +530,5 @@ mod tests {
         let preview = photo_preview(path).unwrap();
         assert!(preview.is_panorama);
         assert_eq!((preview.width, preview.height), (320, 160));
-    }
-
-    #[test]
-    fn decodes_mountinfo_escaped_paths() {
-        assert_eq!(
-            decode_mount_path(r"/run/media/user/Camera\040Card"),
-            "/run/media/user/Camera Card"
-        );
-        assert_eq!(
-            decode_mount_path(r"/media/user/Camera\134040"),
-            r"/media/user/Camera\040"
-        );
     }
 }

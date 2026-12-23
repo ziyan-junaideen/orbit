@@ -2,10 +2,11 @@
   import { onMount } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { open } from "@tauri-apps/plugin-dialog";
   import ExportDialog from "./ExportDialog.svelte";
 
-  type Source = { name: string; mountPath: string; browsePath: string };
+  type Source = { id: string; name: string; mountPath: string | null; browsePath: string | null; devicePath: string | null };
   type PhotoDetails = { dimensions: [number, number]; captureDate: string | null };
   type Entry = { name: string; path: string; kind: "folder" | "insp" | "insv" | "jpeg"; size: number; modifiedAt: number | null } & Partial<PhotoDetails>;
   type Thumbnail = { url: string; details: PhotoDetails };
@@ -37,16 +38,22 @@
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   let exportEntries = $state<Entry[] | null>(null);
   let exportDestination = $state("");
+  let exportDeviceRemoved = $state(false);
   let original = $state<Preview | null>(null);
   let panorama = $state<Preview | null>(null);
   let viewMode = $state<ViewMode>("original");
   let expanded = $state(false);
   let sourceError = $state("");
+  let mountError = $state("");
+  let mountingDevice = $state<string | null>(null);
+  let refreshingSources = false;
+  let sourcesRefreshPending = false;
   let folderError = $state("");
   let originalError = $state("");
   let panoramaError = $state("");
   let loadingFolder = $state(false);
   let folderRequest = 0;
+  let pendingFolderPath: string | null = null;
   let previewRequest = 0;
   let pendingPreview: PreviewJob | null = null;
   let processingPreview = false;
@@ -75,30 +82,83 @@
   const checkedShownCount = $derived(shownInspEntries.filter(entry => checkedPaths.has(entry.path)).length);
   const exportable = $derived(checkedEntries.length ? checkedEntries : selected?.kind === "insp" ? [selected] : []);
 
+  function withinMount(path: string | null | undefined, mount: string | null) {
+    return !!path && !!mount && (path === mount || path.startsWith(mount + "/"));
+  }
+
   async function refreshSources() {
+    sourcesRefreshPending = true;
+    if (refreshingSources) return;
+    refreshingSources = true;
     try {
-      sources = await invoke<Source[]>("mounted_sources");
-      sourceError = "";
-    } catch (error) {
-      sourceError = String(error);
+      while (sourcesRefreshPending) {
+        sourcesRefreshPending = false;
+        try {
+          const next = await invoke<Source[]>("mounted_sources");
+          const ids = new Set(next.map(source => source.id));
+          const removed = sources.filter(source => source.mountPath && !ids.has(source.id));
+          sources = next;
+          sourceError = "";
+          const active = removed.find(source => withinMount(pendingFolderPath ?? folder?.path, source.mountPath));
+          if (active) {
+            ++folderRequest;
+            pendingFolderPath = null;
+            loadingFolder = false;
+            clearLibrary();
+            folderError = `${active.name} was disconnected or unmounted. Reconnect it to browse its media.`;
+          }
+          if (exportEntries && removed.some(source =>
+            exportEntries?.some(entry => withinMount(entry.path, source.mountPath)) ||
+            withinMount(exportDestination, source.mountPath)
+          )) exportDeviceRemoved = true;
+        } catch (error) {
+          sourceError = String(error);
+        }
+      }
+    } finally {
+      refreshingSources = false;
     }
   }
 
-  async function browse(path: string) {
-    const request = ++folderRequest;
+  async function openSource(source: Source) {
+    mountError = "";
+    if (source.browsePath) return browse(source.browsePath);
+    if (!source.devicePath || mountingDevice) return;
+    const request = folderRequest;
+    mountingDevice = source.id;
+    try {
+      const path = await invoke<string>("mount_device", { devicePath: source.devicePath });
+      await refreshSources();
+      if (request === folderRequest) await browse(path);
+    } catch (error) {
+      mountError = String(error);
+      void refreshSources();
+    } finally {
+      mountingDevice = null;
+    }
+  }
+
+  function clearLibrary() {
     resetPreview();
     selected = null;
+    folder = null;
     checkedPaths.clear();
     thumbnails.clear();
     visibleThumbnails.clear();
     indexedPaths.clear();
     metadataCount = 0;
     metadataCursor = 0;
+    expanded = false;
+  }
+
+  async function browse(path: string) {
+    const request = ++folderRequest;
+    pendingFolderPath = path;
     if (path !== folder?.path) {
       search = "";
       mediaFilter = "all";
     }
-    expanded = false;
+    clearLibrary();
     folderError = "";
     loadingFolder = true;
     try {
@@ -108,6 +168,7 @@
       if (request === folderRequest) folderError = String(error);
     } finally {
       if (request === folderRequest) {
+        pendingFolderPath = null;
         loadingFolder = false;
         void processLibraryMedia();
       }
@@ -310,9 +371,24 @@
       void processLibraryMedia();
     }, { root: itemsElement, rootMargin: "200px 0px" });
     for (const node of thumbnailNodes.keys()) thumbnailObserver.observe(node);
-    void refreshSources();
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    let fallback: ReturnType<typeof setInterval> | undefined;
+    // Register before reading the initial device list to avoid missing a
+    // connection or unmount between the first query and subscription.
+    void listen("devices-changed", refreshSources).then(stop => {
+      if (disposed) stop();
+      else unlisten = stop;
+    }).catch(() => {
+      if (!disposed) fallback = setInterval(refreshSources, 2000);
+    }).finally(() => {
+      if (!disposed) void refreshSources();
+    });
     window.addEventListener("focus", refreshSources);
     return () => {
+      disposed = true;
+      unlisten?.();
+      if (fallback) clearInterval(fallback);
       thumbnailObserver?.disconnect();
       window.removeEventListener("focus", refreshSources);
     };
@@ -331,7 +407,7 @@
     <div class="brand"><img src="/favicon.png" alt="" /> <span>Orbit</span></div>
     <span class="subtitle">360° media workspace</span>
     <button class="secondary" onclick={chooseFolder}>Open folder</button>
-    <button class="primary" disabled={!exportable.length || loadingFolder} onclick={() => exportEntries = [...exportable]}>{checkedEntries.length ? `Export ${checkedEntries.length} selected` : exportable.length ? "Export photo" : "Export"}</button>
+    <button class="primary" disabled={!exportable.length || loadingFolder} onclick={() => { exportDeviceRemoved = false; exportEntries = [...exportable]; }}>{checkedEntries.length ? `Export ${checkedEntries.length} selected` : exportable.length ? "Export photo" : "Export"}</button>
   </header>
 
   <div class={["workspace", { expanded }]}>
@@ -339,13 +415,15 @@
       <div class="section-heading"><h2>Devices</h2><button class="text-button" onclick={refreshSources} title="Refresh mounted devices">Refresh</button></div>
       {#if sourceError}
         <p class="error" role="alert">{sourceError}</p>
-      {:else if sources.length === 0}
-        <p class="muted source-empty">Connect a camera or mount a memory card to browse it here.</p>
+      {/if}
+      {#if mountError}<p class="error" role="alert">{mountError}</p>{/if}
+      {#if sources.length === 0}
+        <p class="muted source-empty">Connect a camera or memory card to browse it here.</p>
       {:else}
-        {#each sources as source (source.mountPath)}
-          <button class={["source", { active: folder?.path.startsWith(source.mountPath + "/") || folder?.path === source.mountPath }]} onclick={() => browse(source.browsePath)}>
+        {#each sources as source (source.id)}
+          <button class={["source", { active: withinMount(folder?.path, source.mountPath) }]} disabled={!source.browsePath && !!mountingDevice} onclick={() => openSource(source)}>
             <span class="device-symbol" aria-hidden="true">▣</span>
-            <span class="source-label"><strong>{source.name}</strong><small title={source.mountPath}>{source.mountPath}</small></span>
+            <span class="source-label"><strong>{source.name}</strong><small title={source.mountPath ?? undefined}>{source.mountPath ?? (mountingDevice === source.id ? "Mounting…" : "Click to mount")}</small></span>
           </button>
         {/each}
       {/if}
@@ -493,7 +571,7 @@
 </div>
 
 {#if exportEntries}
-  <ExportDialog photos={exportEntries} destination={exportDestination} onDestinationChange={path => exportDestination = path} onClose={() => { exportEntries = null; void processLibraryMedia(); }} />
+  <ExportDialog photos={exportEntries} destination={exportDestination} deviceRemoved={exportDeviceRemoved} onDestinationChange={path => exportDestination = path} onClose={() => { exportEntries = null; void processLibraryMedia(); }} />
 {/if}
 
 <style>

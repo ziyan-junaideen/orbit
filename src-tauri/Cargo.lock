@@ -2251,6 +2251,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "clap",
+ "dbus",
  "image",
  "img-parts",
  "kamadak-exif",
