@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.jdeen.orbit</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <developer id="com.jdeen"><name>Ziyan Junaideen</name></developer>
+  <content_rating type="oars-1.1"/>
+  <name>Orbit</name>
+  <summary>Browse, stitch and export 360° photos and videos</summary>
+  <description>
+    <p>Open a local folder or connected camera to explore media from the original Insta360 ONE.
+    Preview photos and videos in 360° and export stitched panoramas as JPEG photos or spherical MP4 videos.</p>
+  </description>
+  <launchable type="desktop-id">orbit.desktop</launchable>
+  <url type="homepage">https://github.com/ziyan-junaideen/orbit</url>
+  <provides>
+    <binary>orbit</binary>
+    <mediatype>image/x-insta360-insp</mediatype>
+    <mediatype>video/x-insta360-insv</mediatype>
+  </provides>
+</component>

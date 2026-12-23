@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Orbit
+GenericName=360° Media Viewer
+Comment=Browse, stitch and export Insta360 ONE photos and videos
+Exec=orbit %f
+Icon=orbit
+Terminal=false
+StartupWMClass=orbit
+Categories=Graphics;Photography;Viewer;
+Keywords=360;panorama;Insta360;INSP;INSV;stitch;
+MimeType=image/x-insta360-insp;video/x-insta360-insv;

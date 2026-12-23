@@ -17,6 +17,16 @@ The Rust/Tauri application can:
 
 The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
 
+## Opening files on Linux
+
+Run `orbit` to start with the device browser, or pass one local folder or media file.
+For example, `orbit "/path/to/Camera 01.INSP"` opens its folder and previews the photo.
+Orbit also accepts INSV and JPEG files. Each launch opens a new window.
+
+The Linux desktop entry offers **Open With → Orbit** for INSP and INSV files.
+It leaves JPEG associations and user defaults alone. These resources need to be
+installed by the package. A standalone build does not register them.
+
 ## Browsing the library
 
 Connect a camera in USB disk mode or insert a memory card. The Devices sidebar updates automatically as storage is connected, mounted or removed. Select a mounted device to browse it, or select **Click to mount** to mount a connected USB filesystem through UDisks2. On Linux desktops without UDisks2, Orbit still detects changes in the conventional mount directories. Removing the storage being browsed clears the library and preview, and interrupts an active export using that storage while keeping completed results.

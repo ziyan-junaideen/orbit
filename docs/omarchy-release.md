@@ -35,11 +35,24 @@ development environment. A clean installation remains a release requirement.
 - Install `orbit`, `orbit-stitch` and `orbit-video` on PATH. Verify both CLI
   tools independently of the desktop bundle.
 
+## Desktop integration
+
+Run `scripts/install-linux-desktop.sh "$pkgdir"` from the repository root
+when building the Arch package. It stages the launcher, MIME definitions,
+AppStream metadata and five hicolor icon sizes under the package root.
+Install the binaries separately and let the distribution update desktop and
+MIME caches. The launcher and icon use `orbit` to match the observed native
+Wayland class. The AppStream component ID remains `com.jdeen.orbit`.
+
+Run `scripts/check-linux-desktop.sh` to validate a temporary installation
+with desktop-file-utils, appstream, shared-mime-info and GLib's gio.
+A manual GIO launch on Omarchy opened a synthetic INSV file with spaces in
+its path in a native Wayland window. This check used staged GStreamer plugins.
+
 ## Before distributing a build
 
-1. Add a desktop entry, themed icons and AppStream metadata for
-   `com.jdeen.orbit`. Implement and test opening paths passed to the GUI
-   before advertising file associations. Check launcher identity on Hyprland.
+1. Verify Open With from the file manager for real INSP and INSV media
+   after package installation. Check the launcher icon at fractional scaling.
 2. Build in a clean Arch environment. Install on a fresh Omarchy system,
    run the media check without plugin overrides, then check launcher startup,
    scaling, WebGL, camera mounting, playback with sound, seeking, export,
