@@ -2,6 +2,7 @@
 
 mod calibration;
 mod metadata;
+mod orientation;
 mod projection;
 
 use std::{fs, io::Cursor, path::Path};
@@ -10,6 +11,7 @@ use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, ImageReader, RgbImage};
 
 use calibration::Calibration;
+use orientation::HorizonFrame;
 
 /// Options shared by interactive previews and full-resolution exports.
 #[derive(Clone, Copy, Debug)]
@@ -20,6 +22,8 @@ pub struct StitchOptions {
     pub fov: f32,
     /// Apply bidirectional DIS optical flow in the lens overlap.
     pub optical_flow: bool,
+    /// Level the panorama using the photo's shutter-time accelerometer sample.
+    pub level_horizon: bool,
 }
 
 impl Default for StitchOptions {
@@ -28,6 +32,7 @@ impl Default for StitchOptions {
             width: None,
             fov: 202.0,
             optical_flow: true,
+            level_horizon: true,
         }
     }
 }
@@ -56,12 +61,18 @@ fn stitch_bytes(source: &[u8], options: StitchOptions) -> Result<RgbImage> {
         .decode()
         .context("Could not decode the INSP JPEG")?
         .into_rgb8();
+    let horizon = if options.level_horizon {
+        HorizonFrame::read(source).unwrap_or_default()
+    } else {
+        HorizonFrame::default()
+    };
     projection::render(
         &image,
         calibration,
         width,
         options.fov,
         options.optical_flow,
+        horizon,
     )
     .context("Could not stitch the dual-fisheye image")
 }

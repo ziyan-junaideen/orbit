@@ -10,6 +10,7 @@ use opencv::{
 };
 
 use super::calibration::{Calibration, Lens};
+use super::orientation::HorizonFrame;
 
 const STRIP_WIDTH: usize = 2048;
 const STRIP_HEIGHT: usize = 97;
@@ -173,6 +174,7 @@ pub(super) fn render(
     width: u32,
     fov: f32,
     optical_flow: bool,
+    horizon: HorizonFrame,
 ) -> Result<RgbImage> {
     let source = Mat::new_rows_cols_with_bytes::<Vec3b>(
         image.height() as i32,
@@ -203,8 +205,9 @@ pub(super) fn render(
             let latitude = PI / 2.0 - (row as f32 + 0.5) / height as f32 * PI;
             let (y, cos_lat) = latitude.sin_cos();
             for &(sin_lon, cos_lon) in &longitudes {
-                let x = cos_lat * sin_lon;
-                let z = cos_lat * cos_lon;
+                // Rotate the world ray into the raw camera's frame before
+                // choosing the lens and sampling its seam correction.
+                let (x, y, z) = horizon.camera_direction(cos_lat * sin_lon, y, cos_lat * cos_lon);
                 // Outside the blend interval the contributing lens has zero
                 // displacement, so only its direct projection is needed.
                 if z.abs() >= blend_limit {

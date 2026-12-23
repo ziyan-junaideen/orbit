@@ -25,6 +25,8 @@ For lens tuning, `python artifacts/estimate_fov.py /path/to/photos` compares ima
 
 ## Limitations and next steps
 
-The prototype targets the original Insta360 ONE camera's side-by-side fisheye layout. Its approximate lens model and seam correction can leave visible stitching artifacts, especially for objects close to the camera. Factory distortion coefficients, relative lens rotations, automatic horizon leveling, and newer camera layouts need further research. INSV video stitching is outside the scope of this prototype.
+The prototype targets the original Insta360 ONE camera's side-by-side fisheye layout. Its approximate lens model and seam correction can leave visible stitching artifacts, especially for objects close to the camera. Factory distortion coefficients, relative lens rotations and newer camera layouts need further research. INSV video stitching is outside the scope of this prototype.
+
+The Rust engine also levels the horizon before projecting each spherical ray. Legacy ONE photos store a shutter-time acceleration and gyroscope sample in EXIF MakerNote as six underscore-separated values. The first three are acceleration in g. The camera's IMU axes are mapped to the prototype's panorama axes as `(-az, -ax, -ay)` to obtain the up vector, and the level output basis is constructed using that vector and the projected right-lens optical axis. This mapping was checked on multiple original ONE photos with different tilts. The [raw360 format notes](https://github.com/freeKC/raw360-formats/blob/main/docs/insta360.md#the-imu-record-id-3) describe the same MakerNote sample representation in later camera models. The Python prototype retains its original camera orientation for comparison with the Rust converter's `--no-level` option.
 
 Compare the Rust processing library's output with trusted camera exports. Actual Google Photos rendering should be validated in the mobile app.

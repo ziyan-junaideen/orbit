@@ -19,6 +19,9 @@ struct Args {
     /// Disable optical flow for quicker comparisons.
     #[arg(long)]
     no_flow: bool,
+    /// Preserve the camera's original tilt for comparison.
+    #[arg(long)]
+    no_level: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -30,6 +33,7 @@ fn main() -> anyhow::Result<()> {
             width: args.width,
             fov: args.fov,
             optical_flow: !args.no_flow,
+            level_horizon: !args.no_level,
         },
     )?;
     println!(
