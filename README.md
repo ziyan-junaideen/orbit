@@ -72,6 +72,8 @@ Use `--width 1600` for a smaller panorama, `--no-flow` to compare projections wi
 
 ## Development
 
+For the [Omarchy release checklist](docs/omarchy-release.md), run `scripts/check-linux-media.sh` to verify FFmpeg and GStreamer support without a camera.
+
 Install Rust, Node.js, FFmpeg (including ffprobe and the libx264 encoder), [Tauri system dependencies](https://v2.tauri.app/start/prerequisites/), OpenCV 4 or 5, and Clang/libclang for generating the Rust OpenCV bindings. On Arch Linux and Omarchy, install `opencv`, `clang`, `webkit2gtk-4.1`, `ffmpeg`, `gst-plugins-good` and `gst-libav`. On Ubuntu, install `libopencv-dev`, `clang`, `libclang-dev`, `ffmpeg`, `gstreamer1.0-plugins-good` and `gstreamer1.0-libav` alongside the Tauri dependencies. The GStreamer packages provide MP4 demuxing, H.264/AAC decoding, and HTTP playback for the Linux WebKit webview. The repository also includes a Mise configuration for the Rust toolchain.
 
 ```sh
