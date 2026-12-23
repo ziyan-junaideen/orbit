@@ -1,0 +1,72 @@
+name: Arch release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arch-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate versions and archive the checkout
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: |
+          args=()
+          if [[ -n "$RELEASE_TAG" ]]; then args+=(--tag "$RELEASE_TAG"); fi
+          python3 .github/scripts/prepare-release.py "$RUNNER_TEMP/source" "${args[@]}"
+      - name: Build and test on Arch Linux
+        run: |
+          mkdir "$RUNNER_TEMP/output"
+          docker run --rm \
+            -v "$RUNNER_TEMP/source:/input:ro" \
+            -v "$RUNNER_TEMP/output:/output" \
+            -v "$PWD/.github/scripts/build-release.sh:/build-release.sh:ro" \
+            docker.io/library/archlinux:base-devel bash /build-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-arch
+          path: ${{ runner.temp }}/output/
+          if-no-files-found: error
+          overwrite: true
+
+  draft:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [ci, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-arch
+      - name: Check the downloaded package
+        run: |
+          packages=(orbit-*-x86_64.pkg.tar.zst)
+          [[ ${#packages[@]} == 1 && -s ${packages[0]} ]]
+          sha256sum "${packages[0]}" | cmp - SHA256SUMS
+      - name: Create draft with release notes and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --draft --verify-tag --generate-notes \
+            --title "Orbit $TAG" "${flags[@]}" orbit-*-x86_64.pkg.tar.zst SHA256SUMS

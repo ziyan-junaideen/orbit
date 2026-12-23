@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Run only in the disposable Arch container with source and output mounts.
+set -euo pipefail
+[[ -f /input/PKGBUILD && -d /output && ( -e /.dockerenv || -e /run/.containerenv ) ]]
+useradd --create-home builder
+cd /home/builder
+cp /input/PKGBUILD /input/orbit-*.tar .
+as_builder() {
+    runuser -u builder -- "$@"
+}
+as_builder makepkg --printsrcinfo > release.srcinfo
+mapfile -t packages < <(awk '$1 ~ /^(make|check)?depends$/ {sub(/[<>=].*/, "", $3); print $3}' release.srcinfo | sort -u)
+# Pacman installs by name. makepkg enforces the exact OpenCV bounds.
+pacman -Syu --needed --noconfirm rust "${packages[@]}"
+as_builder makepkg --cleanbuild --noconfirm
+pkg=(orbit-*-x86_64.pkg.tar.zst)
+[[ ${#pkg[@]} == 1 && -f ${pkg[0]} ]]
+as_builder src/orbit-*/scripts/check-arch-package.sh "${pkg[0]}"
+install -m644 "${pkg[0]}" /output/
+cd /output
+sha256sum "${pkg[0]}" > SHA256SUMS
+sha256sum --check SHA256SUMS
