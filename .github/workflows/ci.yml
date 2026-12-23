@@ -12,12 +12,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: Install Tauri prerequisites
+      - name: Install Tauri and stitching prerequisites
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev \
+            libopencv-dev clang libclang-dev
       - name: Install Rust
         run: rustup update stable && rustup default stable
       - run: npm ci

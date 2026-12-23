@@ -1,4 +1,5 @@
 mod library;
+pub mod stitching;
 
 use std::path::PathBuf;
 use tauri::async_runtime::spawn_blocking;

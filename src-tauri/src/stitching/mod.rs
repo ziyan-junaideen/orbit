@@ -1,0 +1,101 @@
+//! Native stitching for the legacy Insta360 ONE dual-fisheye JPEG format.
+
+mod calibration;
+mod metadata;
+mod projection;
+
+use std::{fs, io::Cursor, path::Path};
+
+use anyhow::{Context, Result, ensure};
+use image::{ImageFormat, ImageReader, RgbImage};
+
+use calibration::Calibration;
+
+/// Options shared by interactive previews and full-resolution exports.
+#[derive(Clone, Copy, Debug)]
+pub struct StitchOptions {
+    /// Panorama width in pixels. Defaults to the width of the camera JPEG.
+    pub width: Option<u32>,
+    /// Empirical effective field of view for each lens, in degrees.
+    pub fov: f32,
+    /// Apply bidirectional DIS optical flow in the lens overlap.
+    pub optical_flow: bool,
+}
+
+impl Default for StitchOptions {
+    fn default() -> Self {
+        Self {
+            width: None,
+            fov: 202.0,
+            optical_flow: true,
+        }
+    }
+}
+
+fn stitch_bytes(source: &[u8], options: StitchOptions) -> Result<RgbImage> {
+    let calibration = Calibration::read(source)?;
+    let width = options.width.unwrap_or(calibration.width);
+    ensure!(
+        (2..=16_384).contains(&width) && width.is_multiple_of(2),
+        "Panorama width must be even and between 2 and 16384"
+    );
+    ensure!(
+        (185.0..=220.0).contains(&options.fov),
+        "Effective FOV must be between 185 and 220 degrees"
+    );
+    let reader = ImageReader::with_format(Cursor::new(source), ImageFormat::Jpeg);
+    // Check the JPEG header before allocating its decoded pixel buffer.
+    let dimensions = ImageReader::with_format(Cursor::new(source), ImageFormat::Jpeg)
+        .into_dimensions()
+        .context("Could not read the INSP JPEG dimensions")?;
+    ensure!(
+        dimensions == (calibration.width, calibration.height),
+        "Source image dimensions do not match lens calibration"
+    );
+    let image = reader
+        .decode()
+        .context("Could not decode the INSP JPEG")?
+        .into_rgb8();
+    projection::render(
+        &image,
+        calibration,
+        width,
+        options.fov,
+        options.optical_flow,
+    )
+    .context("Could not stitch the dual-fisheye image")
+}
+
+/// Render a 2:1 panorama in memory for use by a preview or an export.
+pub fn stitch_insp(path: &Path, options: StitchOptions) -> Result<RgbImage> {
+    let source = fs::read(path).with_context(|| format!("Could not read {}", path.display()))?;
+    stitch_bytes(&source, options)
+}
+
+/// Stitch and atomically publish a JPEG with Photo Sphere metadata.
+/// Existing files are protected even if multiple exports use the same path.
+pub fn export_insp(input: &Path, output: &Path, options: StitchOptions) -> Result<(u32, u32)> {
+    ensure!(
+        !output.try_exists()?,
+        "Output already exists: {}",
+        output.display()
+    );
+    ensure!(
+        output
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "jpg" | "jpeg"
+            )),
+        "Output must have a JPG or JPEG extension"
+    );
+    let modified = fs::metadata(input)?.modified()?;
+    let source = fs::read(input).with_context(|| format!("Could not read {}", input.display()))?;
+    let panorama = stitch_bytes(&source, options)?;
+    metadata::write_jpeg(&source, &panorama, output, modified)?;
+    Ok(panorama.dimensions())
+}
+
+#[cfg(test)]
+mod tests;
