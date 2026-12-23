@@ -22,6 +22,7 @@ The [Python stitching prototype](artifacts/README.md) remains available for comp
 See the [Arch packaging guide](packaging/arch/README.md) to build, test and
 install the local x86_64 package. It includes Orbit, both command-line tools
 and desktop integration for INSP and INSV files.
+See the [release guide](docs/releases.md) for GitHub Actions test builds and draft releases.
 
 ## Opening files on Linux
 
