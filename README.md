@@ -6,14 +6,23 @@ Orbit is a desktop workspace for 360° camera media on Linux. The goal is to bro
 
 ## Current state
 
-The initial Rust/Tauri application can:
+The Rust/Tauri application can:
 
 - Discover mounted media under the conventional Linux desktop mount directories and open an attached camera's `DCIM` folder directly.
 - Browse a local folder and list INSP, INSV and JPEG media.
 - Decode INSP and JPEG photos on a background Rust thread and show their original image and dimensions.
+- Automatically stitch an INSP into a 3072 × 1536 interactive panorama. View complete JPEG photo spheres directly using their GPano metadata.
 - Stitch original Insta360 ONE INSP photos into JPEG photo spheres using the native Rust engine and its command-line tool.
 
-Interactive spherical previews, conversion inside the GUI, USB hotplug monitoring and video playback are planned. The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
+GUI export, USB hotplug monitoring and video playback are planned. The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
+
+## Interactive preview
+
+Select an INSP photo in the library to open a stitched 360° preview. Drag the photo with your mouse or touch screen, or use the arrow keys while the viewer is focused. Scroll, pinch or use the zoom buttons to change the field of view. **Reset view** restores the initial angle and zoom.
+
+Switch between **360°**, **Flat** and **Original** to inspect the spherical image, the stitched equirectangular panorama and the source dual-fisheye photograph. The **Expand** button gives the preview the full application workspace. Press Escape or select **Library** to restore the media browser.
+
+Preview stitching runs on a background Rust thread. Rapid selection changes retain only the latest pending request, and switching preview modes reuses the result already rendered for the selected photo. Three.js renders the panorama locally using WebGL.
 
 ## Stitching photos
 
@@ -50,4 +59,4 @@ To build the desktop binary without distro installers:
 npm run tauri build -- --no-bundle
 ```
 
-The UI uses Svelte and TypeScript, with Tauri connecting it to the Rust media browser. The stitching engine lives in `src-tauri/src/stitching/` and exposes in-memory rendering and JPEG export for future GUI integration. The converter in `artifacts/` is an independent reference implementation and is ready to try without building the desktop app.
+The UI uses Svelte and TypeScript, with Tauri connecting it to the Rust media browser and the stitching engine in `src-tauri/src/stitching/`. The converter in `artifacts/` is an independent reference implementation and is ready to try without building the desktop app.

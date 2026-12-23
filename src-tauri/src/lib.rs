@@ -25,6 +25,13 @@ async fn photo_preview(path: String) -> Result<library::Preview, String> {
         .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+async fn panorama_preview(path: String) -> Result<library::Preview, String> {
+    spawn_blocking(move || library::panorama_preview(PathBuf::from(path)))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -32,7 +39,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             mounted_sources,
             list_folder,
-            photo_preview
+            photo_preview,
+            panorama_preview
         ])
         .run(tauri::generate_context!())
         .expect("error while running Orbit");

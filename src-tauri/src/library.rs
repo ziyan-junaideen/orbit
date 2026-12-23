@@ -1,10 +1,14 @@
 use std::fs;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{ImageFormat, ImageReader};
+use image::{DynamicImage, ImageDecoder, ImageReader, codecs::jpeg::JpegEncoder};
 use serde::Serialize;
+
+use crate::stitching::{StitchOptions, stitch_insp};
+
+const PANORAMA_PREVIEW_WIDTH: u32 = 3072;
+const GPANO_NAMESPACE: &str = "http://ns.google.com/photos/1.0/panorama/";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,10 +45,12 @@ pub struct Folder {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Preview {
     url: String,
     width: u32,
     height: u32,
+    is_panorama: bool,
 }
 
 fn media_kind(path: &Path) -> Option<MediaKind> {
@@ -168,37 +174,105 @@ pub fn list_folder(path: PathBuf) -> Result<Folder, String> {
     })
 }
 
+fn is_full_panorama(xmp: &[u8], width: u32, height: u32) -> bool {
+    if width != height.saturating_mul(2) {
+        return false;
+    }
+    let Ok(xml) = std::str::from_utf8(xmp) else {
+        return false;
+    };
+    let Ok(document) = roxmltree::Document::parse(xml) else {
+        return false;
+    };
+    let property = |name| {
+        document.descendants().find_map(|node| {
+            node.attribute((GPANO_NAMESPACE, name)).or_else(|| {
+                node.has_tag_name((GPANO_NAMESPACE, name))
+                    .then(|| node.text())
+                    .flatten()
+            })
+        })
+    };
+    property("ProjectionType") == Some("equirectangular")
+        && [
+            ("FullPanoWidthPixels", width),
+            ("FullPanoHeightPixels", height),
+            ("CroppedAreaImageWidthPixels", width),
+            ("CroppedAreaImageHeightPixels", height),
+            ("CroppedAreaLeftPixels", 0),
+            ("CroppedAreaTopPixels", 0),
+        ]
+        .iter()
+        .all(|(name, expected)| {
+            property(*name).is_none_or(|value| value.parse::<u32>().ok() == Some(*expected))
+        })
+}
+
+fn encode_preview(
+    image: &DynamicImage,
+    width: u32,
+    height: u32,
+    is_panorama: bool,
+) -> Result<Preview, String> {
+    let mut bytes = Vec::new();
+    JpegEncoder::new_with_quality(&mut bytes, 88)
+        .encode_image(image)
+        .map_err(|error| error.to_string())?;
+    Ok(Preview {
+        url: format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)),
+        width,
+        height,
+        is_panorama,
+    })
+}
+
 pub fn photo_preview(path: PathBuf) -> Result<Preview, String> {
     if !matches!(media_kind(&path), Some(MediaKind::Insp | MediaKind::Jpeg)) {
         return Err("Select an INSP or JPEG photo to preview.".to_owned());
     }
     // Inspect the bytes instead of trusting the proprietary INSP extension.
-    let image = ImageReader::open(&path)
+    let mut decoder = ImageReader::open(&path)
         .map_err(|error| error.to_string())?
         .with_guessed_format()
         .map_err(|error| error.to_string())?
-        .decode()
+        .into_decoder()
         .map_err(|error| error.to_string())?;
-    let (width, height) = (image.width(), image.height());
-    let preview = image.thumbnail(1600, 1600);
-    let mut bytes = Cursor::new(Vec::new());
-    preview
-        .write_to(&mut bytes, ImageFormat::Jpeg)
-        .map_err(|error| error.to_string())?;
-    Ok(Preview {
-        url: format!(
-            "data:image/jpeg;base64,{}",
-            STANDARD.encode(bytes.into_inner())
-        ),
-        width,
-        height,
-    })
+    let (width, height) = decoder.dimensions();
+    let is_panorama = media_kind(&path) == Some(MediaKind::Jpeg)
+        && decoder
+            .xmp_metadata()
+            .ok()
+            .flatten()
+            .is_some_and(|xmp| is_full_panorama(&xmp, width, height));
+    let image = DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
+    let preview = if is_panorama {
+        image.thumbnail(PANORAMA_PREVIEW_WIDTH, PANORAMA_PREVIEW_WIDTH / 2)
+    } else {
+        image.thumbnail(1600, 1600)
+    };
+    encode_preview(&preview, width, height, is_panorama)
+}
+
+pub fn panorama_preview(path: PathBuf) -> Result<Preview, String> {
+    if media_kind(&path) != Some(MediaKind::Insp) {
+        return Err("Select an INSP photo to stitch.".to_owned());
+    }
+    let panorama = stitch_insp(
+        &path,
+        StitchOptions {
+            width: Some(PANORAMA_PREVIEW_WIDTH),
+            ..Default::default()
+        },
+    )
+    .map_err(|error| format!("{error:#}"))?;
+    let (width, height) = panorama.dimensions();
+    encode_preview(&DynamicImage::ImageRgb8(panorama), width, height, true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{Rgb, RgbImage};
+    use image::{ImageFormat, Rgb, RgbImage};
 
     #[test]
     fn browser_filters_media_and_decodes_insp_by_content() {
@@ -232,6 +306,7 @@ mod tests {
         let preview = photo_preview(photo).unwrap();
         assert_eq!((preview.width, preview.height), (320, 160));
         assert!(preview.url.starts_with("data:image/jpeg;base64,"));
+        assert!(!preview.is_panorama);
         assert!(photo_preview(root.join("video.INSV")).is_err());
     }
 
@@ -254,10 +329,63 @@ mod tests {
         let preview = photo_preview(PathBuf::from(&photo.path)).unwrap();
         assert!(preview.width > 0 && preview.height > 0);
         assert!(preview.url.starts_with("data:image/jpeg;base64,"));
+        let panorama = panorama_preview(PathBuf::from(&photo.path)).unwrap();
+        assert!(panorama.is_panorama);
+        assert_eq!((panorama.width, panorama.height), (3072, 1536));
+        assert!(panorama.url.starts_with("data:image/jpeg;base64,"));
         println!(
             "Real camera preview decoded at {} × {} pixels",
             preview.width, preview.height
         );
+        println!(
+            "Stitched interactive preview at {} × {} pixels",
+            panorama.width, panorama.height
+        );
+    }
+
+    #[test]
+    fn recognizes_only_complete_jpeg_photo_spheres() {
+        let xmp = |description: &str| {
+            format!(
+                r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:pano="{GPANO_NAMESPACE}"><rdf:Description {description}/></rdf:RDF>"#
+            )
+        };
+        let full = xmp(
+            r#"pano:ProjectionType="equirectangular" pano:FullPanoWidthPixels="6080" pano:FullPanoHeightPixels="3040""#,
+        );
+        assert!(is_full_panorama(full.as_bytes(), 6080, 3040));
+        assert!(!is_full_panorama(full.as_bytes(), 3000, 1500));
+        assert!(!is_full_panorama(full.as_bytes(), 6080, 2000));
+        let cropped =
+            xmp(r#"pano:ProjectionType="equirectangular" pano:CroppedAreaLeftPixels="500""#);
+        assert!(!is_full_panorama(cropped.as_bytes(), 6080, 3040));
+        assert!(!is_full_panorama(b"<unknown/>", 6080, 3040));
+    }
+
+    #[test]
+    fn jpeg_preview_reads_photo_sphere_xmp() {
+        use img_parts::jpeg::{Jpeg, JpegSegment, markers};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sphere.jpg");
+        let mut bytes = Vec::new();
+        JpegEncoder::new(&mut bytes)
+            .encode_image(&RgbImage::from_pixel(320, 160, Rgb([20, 50, 90])))
+            .unwrap();
+        let mut jpeg = Jpeg::from_bytes(bytes.into()).unwrap();
+        let xmp = format!(
+            "http://ns.adobe.com/xap/1.0/\0<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:pano=\"{GPANO_NAMESPACE}\"><rdf:Description pano:ProjectionType=\"equirectangular\" pano:FullPanoWidthPixels=\"320\" pano:FullPanoHeightPixels=\"160\"/></rdf:RDF>"
+        );
+        jpeg.segments_mut().insert(
+            1,
+            JpegSegment::new_with_contents(markers::APP1, xmp.into_bytes().into()),
+        );
+        jpeg.encoder()
+            .write_to(fs::File::create(&path).unwrap())
+            .unwrap();
+        let preview = photo_preview(path).unwrap();
+        assert!(preview.is_panorama);
+        assert_eq!((preview.width, preview.height), (320, 160));
     }
 
     #[test]

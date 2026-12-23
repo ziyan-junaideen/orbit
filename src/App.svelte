@@ -6,19 +6,33 @@
   type Source = { name: string; mountPath: string; browsePath: string };
   type Entry = { name: string; path: string; kind: "folder" | "insp" | "insv" | "jpeg"; size: number };
   type Folder = { path: string; parent: string | null; entries: Entry[] };
-  type Preview = { url: string; width: number; height: number };
+  type Preview = { url: string; width: number; height: number; isPanorama: boolean };
+  type ViewMode = "sphere" | "flat" | "original";
+  type PreviewKind = "original" | "panorama";
+  type PreviewJob = { request: number; entry: Entry; kind: PreviewKind };
 
   let sources = $state<Source[]>([]);
   let folder = $state<Folder | null>(null);
   let selected = $state<Entry | null>(null);
-  let preview = $state<Preview | null>(null);
+  let original = $state<Preview | null>(null);
+  let panorama = $state<Preview | null>(null);
+  let viewMode = $state<ViewMode>("original");
+  let expanded = $state(false);
   let sourceError = $state("");
   let folderError = $state("");
-  let previewError = $state("");
+  let originalError = $state("");
+  let panoramaError = $state("");
   let loadingFolder = $state(false);
-  let loadingPreview = $state(false);
   let folderRequest = 0;
   let previewRequest = 0;
+  let pendingPreview: PreviewJob | null = null;
+  let processingPreview = false;
+
+  const previewKind = $derived<PreviewKind>(selected?.kind === "insp" && viewMode !== "original" ? "panorama" : "original");
+  const preview = $derived(previewKind === "panorama" ? panorama : original);
+  const previewError = $derived(previewKind === "panorama" ? panoramaError : originalError);
+  const loadingPreview = $derived(!!selected && selected.kind !== "insv" && !preview && !previewError);
+  const hasPanorama = $derived(selected?.kind === "insp" || original?.isPanorama === true);
 
   async function refreshSources() {
     try {
@@ -31,11 +45,9 @@
 
   async function browse(path: string) {
     const request = ++folderRequest;
-    ++previewRequest;
+    resetPreview();
     selected = null;
-    preview = null;
-    previewError = "";
-    loadingPreview = false;
+    expanded = false;
     folderError = "";
     loadingFolder = true;
     try {
@@ -57,22 +69,65 @@
     }
   }
 
-  async function select(entry: Entry) {
+  function resetPreview() {
+    ++previewRequest;
+    pendingPreview = null;
+    original = null;
+    panorama = null;
+    originalError = "";
+    panoramaError = "";
+  }
+
+  function select(entry: Entry) {
     if (entry.kind === "folder") return browse(entry.path);
-    const request = ++previewRequest;
+    resetPreview();
     selected = entry;
-    preview = null;
-    previewError = "";
-    loadingPreview = entry.kind !== "insv";
+    viewMode = entry.kind === "insp" ? "sphere" : "original";
     if (entry.kind === "insv") return;
-    try {
-      const result = await invoke<Preview>("photo_preview", { path: entry.path });
-      if (request === previewRequest) preview = result;
-    } catch (error) {
-      if (request === previewRequest) previewError = String(error);
-    } finally {
-      if (request === previewRequest) loadingPreview = false;
+    requestPreview(entry.kind === "insp" ? "panorama" : "original");
+  }
+
+  function changeView(mode: ViewMode) {
+    viewMode = mode;
+    requestPreview(selected?.kind === "insp" && mode !== "original" ? "panorama" : "original");
+  }
+
+  function requestPreview(kind: PreviewKind) {
+    if (!selected || selected.kind === "insv") return;
+    if (kind === "panorama" ? panorama : original) {
+      pendingPreview = null;
+      return;
     }
+    if (kind === "panorama") panoramaError = "";
+    else originalError = "";
+    pendingPreview = { request: previewRequest, entry: selected, kind };
+    if (!processingPreview) void processPreviews();
+  }
+
+  async function processPreviews() {
+    processingPreview = true;
+    // Keep only the latest pending selection while a native stitch is running.
+    // Stale results cannot replace the photo currently selected by the user.
+    while (pendingPreview) {
+      const job: PreviewJob = pendingPreview;
+      pendingPreview = null;
+      if (job.request !== previewRequest || (job.kind === "panorama" ? panorama : original)) continue;
+      try {
+        const command = job.kind === "panorama" ? "panorama_preview" : "photo_preview";
+        const result = await invoke<Preview>(command, { path: job.entry.path });
+        if (job.request !== previewRequest) continue;
+        if (job.kind === "panorama") panorama = result;
+        else {
+          original = result;
+          if (job.entry.kind === "jpeg" && result.isPanorama) viewMode = "sphere";
+        }
+      } catch (error) {
+        if (job.request !== previewRequest) continue;
+        if (job.kind === "panorama") panoramaError = String(error);
+        else originalError = String(error);
+      }
+    }
+    processingPreview = false;
   }
 
   function sizeLabel(size: number) {
@@ -91,6 +146,9 @@
 <svelte:head>
   <title>Orbit — 360° media</title>
 </svelte:head>
+<svelte:window onkeydown={(event) => {
+  if (event.key === "Escape" && expanded) expanded = false;
+}} />
 
 <div class="app">
   <header class="toolbar">
@@ -99,7 +157,7 @@
     <button class="primary" onclick={chooseFolder}>Open folder</button>
   </header>
 
-  <div class="workspace">
+  <div class={["workspace", { expanded }]}>
     <aside class="sidebar">
       <div class="section-heading"><h2>Devices</h2><button class="text-button" onclick={refreshSources} title="Refresh mounted devices">Refresh</button></div>
       {#if sourceError}
@@ -151,14 +209,48 @@
     </section>
 
     <main class="viewer" aria-label="Photo preview">
-      <div class="viewer-header"><h2>Preview</h2>{#if selected}<span class="kind">{selected.kind.toUpperCase()}</span>{/if}</div>
-      <div class="canvas" aria-busy={loadingPreview}>
+      <div class="viewer-header">
+        <h2>Preview</h2>
+        <div class="viewer-actions">
+          {#if hasPanorama}
+            <div class="view-modes" role="group" aria-label="Preview mode">
+              <button class={{ active: viewMode === "sphere" }} aria-pressed={viewMode === "sphere"} onclick={() => changeView("sphere")}>360°</button>
+              <button class={{ active: viewMode === "flat" }} aria-pressed={viewMode === "flat"} onclick={() => changeView("flat")}>Flat</button>
+              {#if selected?.kind === "insp"}
+                <button class={{ active: viewMode === "original" }} aria-pressed={viewMode === "original"} onclick={() => changeView("original")}>Original</button>
+              {/if}
+            </div>
+          {:else if selected}
+            <span class="kind">{selected.kind.toUpperCase()}</span>
+          {/if}
+          {#if selected || expanded}
+            <button class="text-button expand" aria-pressed={expanded} title={expanded ? "Restore library (Esc)" : "Expand preview"} onclick={() => expanded = !expanded}>{expanded ? "Library" : "Expand"}</button>
+          {/if}
+        </div>
+      </div>
+      <div class={["canvas", { spherical: viewMode === "sphere" && !!preview }]} aria-busy={loadingPreview}>
         {#if loadingPreview}
-          <div class="empty"><p>Loading photo…</p></div>
+          <div class="empty" role="status"><span class="spinner"></span><p>{previewKind === "panorama" ? "Stitching 360° preview…" : "Loading photo…"}</p></div>
         {:else if previewError}
-          <div class="empty"><p class="error" role="alert">{previewError}</p></div>
+          <div class="empty">
+            <p class="error" role="alert">{previewError}</p>
+            <button class="text-button" onclick={() => requestPreview(previewKind)}>Retry</button>
+            {#if previewKind === "panorama"}<button class="text-button" onclick={() => changeView("original")}>View original</button>{/if}
+          </div>
         {:else if preview && selected}
-          <img class="photo" src={preview.url} alt={`Preview of ${selected.name}`} />
+          {#if viewMode === "sphere" && preview.isPanorama}
+            {#key preview.url}
+              {#await import("./PanoramaViewer.svelte")}
+                <div class="empty" role="status"><p>Loading 360° viewer…</p></div>
+              {:then { default: PanoramaViewer }}
+                <PanoramaViewer url={preview.url} name={selected.name} />
+              {:catch}
+                <div class="empty"><p class="error" role="alert">Could not load the 360° viewer.</p><button class="text-button" onclick={() => changeView("flat")}>View flat panorama</button></div>
+              {/await}
+            {/key}
+          {:else}
+            <img class="photo" src={preview.url} alt={`Preview of ${selected.name}`} />
+          {/if}
         {:else if selected?.kind === "insv"}
           <div class="empty"><div class="empty-icon" aria-hidden="true">▷</div><h3>Video selected</h3><p>INSV video playback is planned.</p></div>
         {:else}
@@ -168,8 +260,10 @@
       {#if selected}
         <div class="photo-info">
           <strong title={selected.name}>{selected.name}</strong>
-          <span>{preview ? `${preview.width} × ${preview.height} px · ` : ""}{sizeLabel(selected.size)}</span>
-          {#if selected.kind === "insp"}<span class="notice">Original dual-fisheye preview</span>{/if}
+          <span>{preview ? `${preview.width} × ${preview.height} px${previewKind === "panorama" ? " preview" : ""} · ` : ""}{sizeLabel(selected.size)}</span>
+          {#if selected.kind === "insp"}
+            <span class="notice">{viewMode === "original" ? "Original dual-fisheye photo" : "Stitched panorama"}</span>
+          {/if}
         </div>
       {/if}
     </main>
@@ -191,6 +285,8 @@
   .primary { border: 0; border-radius: 5px; background: #a9c0ff; color: #152344; font-weight: 650; padding: 9px 16px; }
   .primary:hover { background: #c2d1ff; }
   .workspace { display: grid; grid-template-columns: 206px 300px minmax(0, 1fr); flex: 1; min-height: 0; }
+  .workspace.expanded { grid-template-columns: minmax(0, 1fr); }
+  .expanded .sidebar, .expanded .browser { display: none; }
   .sidebar, .browser, .viewer { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .sidebar { background: #171c24; border-right: 1px solid #303844; padding: 15px 10px 10px; overflow: auto; }
   .section-heading, .browser-actions { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
@@ -219,17 +315,27 @@
   .file-icon.directory { color: #b1d7cd; background: #263c3c; border-color: #3b5351; }
   .browser-footer { border-top: 1px solid #303844; padding: 11px 15px; color: #98a5b9; font-size: 11px; }
   .viewer { background: #11151b; }
-  .viewer-header { display: flex; align-items: center; justify-content: space-between; padding: 17px 20px; border-bottom: 1px solid #303844; }
+  .viewer-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 59px; padding: 10px 20px; border-bottom: 1px solid #303844; }
+  .viewer-actions { display: flex; align-items: center; gap: 9px; }
+  .expand { white-space: nowrap; }
+  .view-modes { display: flex; gap: 2px; background: #202733; padding: 3px; border: 1px solid #35404f; border-radius: 6px; }
+  .view-modes button { background: transparent; border: 0; padding: 6px 11px; border-radius: 4px; color: #a0aabb; font-size: 12px; }
+  .view-modes button:hover { color: #e0e5ef; }
+  .view-modes button.active { background: #384c70; color: #e1ebff; }
   .kind { font-size: 10px; color: #bdcce8; background: #293443; padding: 3px 7px; border-radius: 3px; }
-  .canvas { flex: 1; min-height: 0; display: grid; place-items: center; padding: 22px; overflow: hidden; }
+  .canvas { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 22px; overflow: hidden; }
+  .canvas.spherical { padding: 0; }
   .photo { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
   .empty { text-align: center; max-width: 290px; color: #98a5b9; line-height: 1.65; }
   .empty h3 { color: #d8dfe9; font-size: 16px; margin: 13px 0 4px; font-weight: 600; }
   .empty p { margin: 0; }
   .empty-icon { color: #a9c0ff; font-size: 36px; margin: 0 auto; width: 70px; height: 70px; line-height: 67px; border-radius: 50%; border: 1px solid #35465e; background: #1b2433; }
+  .spinner { display: block; width: 24px; height: 24px; margin: 0 auto 12px; border: 2px solid #35465e; border-top-color: #a9c0ff; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
   .photo-info { display: flex; flex-direction: column; gap: 6px; padding: 15px 20px; border-top: 1px solid #303844; color: #98a5b9; font-size: 12px; }
   .photo-info strong { color: #e1e6ef; font-size: 13px; }
   .notice { color: #aec4ff; }
   .error { color: #ffb4a9; overflow-wrap: anywhere; padding: 7px 12px; }
-  @media (max-width: 900px) { .workspace { grid-template-columns: 160px 238px minmax(0, 1fr); } .subtitle { display: none; } .brand { margin-right: auto; } .canvas { padding: 12px; } }
+  @media (max-width: 900px) { .workspace { grid-template-columns: 160px 238px minmax(0, 1fr); } .subtitle { display: none; } .brand { margin-right: auto; } .canvas { padding: 12px; } .canvas.spherical { padding: 0; } .viewer-header { padding-inline: 12px; } }
 </style>
