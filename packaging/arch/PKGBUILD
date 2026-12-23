@@ -21,6 +21,8 @@ prepare() {
 }
 
 build() {
+    # Keep local build and Cargo registry paths out of Rust diagnostics.
+    export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$HOME=/build --remap-path-prefix=$srcdir=/usr/src/orbit"
     cd "$pkgname-$pkgver"
     npm run tauri build -- --no-bundle -- --locked
 }

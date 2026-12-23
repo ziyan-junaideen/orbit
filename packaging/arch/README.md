@@ -7,7 +7,7 @@ that commit. A newer working tree does not change the packaged application.
 From the repository root, with Arch base-devel and Git installed, run
 
 ```sh
-scripts/build-arch.sh --verifysource
+scripts/build-arch.sh --force --verifysource
 scripts/build-arch.sh --syncdeps
 ```
 
