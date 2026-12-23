@@ -1,0 +1,221 @@
+<script lang="ts">
+  import { onMount, untrack } from "svelte";
+  import { Channel, invoke } from "@tauri-apps/api/core";
+  import { open } from "@tauri-apps/plugin-dialog";
+
+  type Photo = { name: string; path: string };
+  type ExportResult =
+    | { status: "exported"; output: string; width: number; height: number }
+    | { status: "failed"; error: string }
+    | { status: "cancelled" };
+  type Item = Photo & { result: ExportResult | { status: "pending" | "exporting" } };
+  type ExportUpdate =
+    | { type: "started"; index: number }
+    | { type: "finished"; index: number; result: ExportResult };
+
+  let { photos, destination, onDestinationChange, onClose }: {
+    photos: Photo[];
+    destination: string;
+    onDestinationChange: (path: string) => void;
+    onClose: () => void;
+  } = $props();
+
+  let dialog: HTMLDialogElement;
+  let items = $state<Item[]>(untrack(() => photos.map(photo => ({ ...photo, result: { status: "pending" } }))));
+  let folder = $state(untrack(() => destination));
+  let choosing = $state(false);
+  let running = $state(false);
+  let started = $state(false);
+  let stopping = $state(false);
+  let attempted = $state(false);
+  let error = $state("");
+  let run = 0;
+
+  const exported = $derived(items.filter(item => item.result.status === "exported").length);
+  const failed = $derived(items.filter(item => item.result.status === "failed").length);
+  const cancelled = $derived(items.filter(item => item.result.status === "cancelled").length);
+  const current = $derived(items.find(item => item.result.status === "exporting"));
+  const remaining = $derived(items.length - exported);
+
+  onMount(() => dialog.showModal());
+
+  async function chooseDestination() {
+    choosing = true;
+    error = "";
+    try {
+      const path = await open({ directory: true, multiple: false, title: "Choose export folder", defaultPath: folder || undefined });
+      if (typeof path === "string") {
+        folder = path;
+        onDestinationChange(path);
+      }
+    } catch (reason) {
+      error = String(reason);
+    } finally {
+      choosing = false;
+    }
+  }
+
+  async function startExport() {
+    if (running || choosing || !folder || !remaining) return;
+    const pending = items.filter(item => item.result.status !== "exported");
+    for (const item of pending) item.result = { status: "pending" };
+    const request = ++run;
+    running = true;
+    started = false;
+    stopping = false;
+    attempted = true;
+    error = "";
+    const onUpdate = new Channel<ExportUpdate>();
+    onUpdate.onmessage = update => {
+      if (!running || run !== request) return;
+      const item = pending[update.index];
+      if (update.type === "started") {
+        started = true;
+        item.result = { status: "exporting" };
+      } else {
+        item.result = update.result;
+      }
+    };
+    try {
+      const results = await invoke<ExportResult[]>("export_batch", {
+        inputs: pending.map(item => item.path),
+        destination: folder,
+        onUpdate,
+      });
+      results.forEach((result, index) => pending[index].result = result);
+    } catch (reason) {
+      error = String(reason);
+      for (const item of pending) {
+        if (item.result.status === "exporting") item.result = { status: "failed", error };
+      }
+    } finally {
+      running = false;
+      stopping = false;
+    }
+  }
+
+  async function stopExport() {
+    stopping = true;
+    try {
+      await invoke("cancel_export");
+    } catch (reason) {
+      error = String(reason);
+      stopping = false;
+    }
+  }
+
+  function closeDialog() {
+    if (running || choosing) return;
+    dialog.close();
+    onClose();
+  }
+
+  function dismiss(event: Event) {
+    event.preventDefault();
+    closeDialog();
+  }
+</script>
+
+<dialog bind:this={dialog} aria-labelledby="export-title" oncancel={dismiss}>
+  <header>
+    <div>
+      <h2 id="export-title">Export {items.length === 1 ? "photo" : `${items.length} photos`}</h2>
+      <p>Full-resolution 360° JPEG · Automatic horizon leveling</p>
+    </div>
+    <button class="close" aria-label="Close export" disabled={running || choosing} onclick={closeDialog}>×</button>
+  </header>
+
+  <section class="destination">
+    <h3>Destination folder</h3>
+    <div class="folder-picker">
+      <span class="folder-path" title={folder || undefined}>{folder || "Choose where to save your photos"}</span>
+      <button class="secondary" disabled={running || choosing || remaining === 0} onclick={chooseDestination}>{choosing ? "Choosing…" : folder ? "Change" : "Choose folder"}</button>
+    </div>
+    <p>Existing files are preserved. Each photo keeps its capture metadata.</p>
+  </section>
+
+  {#if attempted}
+    <section class="progress" aria-live="polite">
+      <div class="progress-heading"><strong>{exported} of {items.length} exported</strong><span>{failed ? `${failed} failed` : ""}{failed && cancelled ? " · " : ""}{cancelled ? `${cancelled} cancelled` : ""}</span></div>
+      <progress max={items.length} value={exported + failed} aria-label="Photos processed"></progress>
+      {#if running}<p>{stopping ? "Cancelling export…" : current ? `Stitching ${current.name}…` : "Preparing export…"}</p>{/if}
+    </section>
+  {/if}
+
+  <div class="photos" aria-label="Photos to export">
+    {#each items as item (item.path)}
+      <div class="photo-row">
+        <div class="file-details">
+          <strong title={item.name}>{item.name}</strong>
+          {#if item.result.status === "exported"}
+            <small title={item.result.output}>{item.result.width} × {item.result.height} · {item.result.output}</small>
+          {:else if item.result.status === "failed"}
+            <small class="failure">{item.result.error}</small>
+          {:else}
+            <small>{item.name.replace(/\.insp$/i, ".jpg")}</small>
+          {/if}
+        </div>
+        <span class={["status", item.result.status]}>
+          {#if item.result.status === "exported"}Saved
+          {:else if item.result.status === "failed"}Failed
+          {:else if item.result.status === "exporting"}Stitching…
+          {:else if item.result.status === "cancelled"}Cancelled
+          {:else}Pending{/if}
+        </span>
+      </div>
+    {/each}
+  </div>
+
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if attempted && !running && remaining > 0}<p class="retry-note">You can change the destination and retry unfinished photos. Completed exports will be kept.</p>{/if}
+
+  <footer>
+    {#if running}
+      <button class="secondary" disabled={!started || stopping} onclick={stopExport}>{stopping ? "Cancelling…" : "Cancel export"}</button>
+    {:else}
+      <button class="secondary" disabled={choosing} onclick={closeDialog}>{attempted ? "Close" : "Cancel"}</button>
+      {#if remaining > 0}
+        <button class="primary" disabled={!folder || choosing} onclick={startExport}>{attempted ? `Retry ${remaining} ${remaining === 1 ? "photo" : "photos"}` : `Export ${remaining === 1 ? "photo" : `${remaining} photos`}`}</button>
+      {/if}
+    {/if}
+  </footer>
+</dialog>
+
+<style>
+  dialog { width: min(580px, calc(100vw - 32px)); max-height: calc(100vh - 36px); padding: 0; color: #e0e5ef; background: #1b2029; border: 1px solid #415068; border-radius: 10px; box-shadow: 0 20px 70px #0009; }
+  dialog[open] { display: flex; flex-direction: column; }
+  dialog::backdrop { background: #080b12b8; }
+  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px; }
+  header { border-bottom: 1px solid #303844; }
+  h2 { font-size: 19px; font-weight: 650; margin: 0 0 5px; }
+  h3 { font-size: 12px; font-weight: 600; margin: 0 0 8px; }
+  p { color: #98a5b9; margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+  button { font-size: 12px; white-space: nowrap; }
+  .close { align-self: flex-start; background: none; border: 0; border-radius: 4px; font-size: 23px; color: #a0aabb; line-height: 1; padding: 2px 6px; }
+  .secondary, .primary { padding: 9px 14px; border-radius: 5px; font-weight: 600; }
+  .secondary { background: #242e3d; border: 1px solid #415068; color: #d8dfe9; }
+  .secondary:hover:not(:disabled) { background: #303e51; }
+  .primary { background: #a9c0ff; color: #152344; border: 1px solid #a9c0ff; }
+  .primary:hover:not(:disabled) { background: #c2d1ff; }
+  .destination { padding: 16px 20px; }
+  .folder-picker { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .folder-path { flex: 1; min-width: 0; padding: 10px 11px; border-radius: 5px; border: 1px solid #35404f; background: #11151b; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+  .progress { padding: 0 20px 14px; }
+  .progress-heading { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+  .progress-heading span { color: #a0aabb; }
+  progress { display: block; width: 100%; height: 8px; accent-color: #a9c0ff; margin: 10px 0 6px; }
+  .photos { min-height: 0; overflow-y: auto; margin: 0 20px; border: 1px solid #35404f; border-radius: 6px; }
+  .photo-row { display: flex; align-items: flex-start; gap: 14px; padding: 11px 12px; background: #171c24; }
+  .photo-row + .photo-row { border-top: 1px solid #303844; }
+  .file-details { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+  .file-details strong, .file-details small:not(.failure) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-details strong { font-size: 13px; font-weight: 550; }
+  .file-details small { color: #98a5b9; font-size: 11px; }
+  .file-details .failure, .error { color: #ffb4a9; overflow-wrap: anywhere; }
+  .status { font-size: 11px; padding: 3px 6px; border-radius: 4px; background: #293443; color: #bdcce8; white-space: nowrap; }
+  .status.exported { color: #a5dfc7; background: #233c35; }
+  .status.failed { color: #ffb4a9; background: #462d30; }
+  .status.exporting { color: #c9d8ff; background: #324a73; }
+  .retry-note, .error { padding: 12px 20px 0; }
+  footer { justify-content: flex-end; margin-top: 16px; border-top: 1px solid #303844; }
+</style>

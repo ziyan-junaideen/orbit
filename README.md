@@ -12,9 +12,9 @@ The Rust/Tauri application can:
 - Browse a local folder and list INSP, INSV and JPEG media.
 - Decode INSP and JPEG photos on a background Rust thread and show their original image and dimensions.
 - Automatically stitch an INSP into a 3072 × 1536 interactive panorama. View complete JPEG photo spheres directly using their GPano metadata.
-- Stitch original Insta360 ONE INSP photos into JPEG photo spheres using the native Rust engine and its command-line tool.
+- Export single or multiple original Insta360 ONE INSP photos into full-resolution JPEG photo spheres, with background processing, cancellation, per-photo results and safe retries. The native command-line tool uses the same processing engine.
 
-GUI export, USB hotplug monitoring and video playback are planned. The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
+USB hotplug monitoring and video playback are planned. The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
 
 ## Interactive preview
 
@@ -23,6 +23,14 @@ Select an INSP photo in the library to open a stitched 360° preview. Drag the p
 Switch between **360°**, **Flat** and **Original** to inspect the spherical image, the stitched equirectangular panorama and the source dual-fisheye photograph. The **Expand** button gives the preview the full application workspace. Press Escape or select **Library** to restore the media browser.
 
 Preview stitching runs on a background Rust thread. Rapid selection changes retain only the latest pending request, and switching preview modes reuses the result already rendered for the selected photo. Three.js renders the panorama locally using WebGL.
+
+## Exporting photos
+
+Preview an INSP and select **Export photo**, or use the checkboxes in the library to select multiple INSP files. **Select all INSP photos** selects every INSP in the current folder. Use the export button and pick a destination folder using the native folder dialog.
+
+Orbit exports each selected photo at its original resolution and automatically levels its horizon. The output uses the original filename with a `.jpg` extension, retaining capture EXIF and Photo Sphere XMP for interactive viewers such as Google Photos. Existing destination files are protected.
+
+The export dialog shows the current photo, progress and individual results. **Cancel export** stops processing at the next available cancellation checkpoint. Completed JPEGs remain available, and cancelled or failed photos can be retried from the dialog. Choose a different destination if a filename already exists there.
 
 ## Stitching photos
 

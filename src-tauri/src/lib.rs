@@ -1,3 +1,4 @@
+mod export;
 mod library;
 pub mod stitching;
 
@@ -36,11 +37,14 @@ async fn panorama_preview(path: String) -> Result<library::Preview, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(export::ExportState::default())
         .invoke_handler(tauri::generate_handler![
             mounted_sources,
             list_folder,
             photo_preview,
-            panorama_preview
+            panorama_preview,
+            export::export_batch,
+            export::cancel_export
         ])
         .run(tauri::generate_context!())
         .expect("error while running Orbit");

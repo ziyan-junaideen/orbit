@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
+  import ExportDialog from "./ExportDialog.svelte";
 
   type Source = { name: string; mountPath: string; browsePath: string };
   type Entry = { name: string; path: string; kind: "folder" | "insp" | "insv" | "jpeg"; size: number };
@@ -14,6 +16,9 @@
   let sources = $state<Source[]>([]);
   let folder = $state<Folder | null>(null);
   let selected = $state<Entry | null>(null);
+  const checkedPaths = new SvelteSet<string>();
+  let exportEntries = $state<Entry[] | null>(null);
+  let exportDestination = $state("");
   let original = $state<Preview | null>(null);
   let panorama = $state<Preview | null>(null);
   let viewMode = $state<ViewMode>("original");
@@ -33,6 +38,9 @@
   const previewError = $derived(previewKind === "panorama" ? panoramaError : originalError);
   const loadingPreview = $derived(!!selected && selected.kind !== "insv" && !preview && !previewError);
   const hasPanorama = $derived(selected?.kind === "insp" || original?.isPanorama === true);
+  const inspEntries = $derived(folder?.entries.filter(entry => entry.kind === "insp") ?? []);
+  const checkedEntries = $derived(inspEntries.filter(entry => checkedPaths.has(entry.path)));
+  const exportable = $derived(checkedEntries.length ? checkedEntries : selected?.kind === "insp" ? [selected] : []);
 
   async function refreshSources() {
     try {
@@ -47,6 +55,7 @@
     const request = ++folderRequest;
     resetPreview();
     selected = null;
+    checkedPaths.clear();
     expanded = false;
     folderError = "";
     loadingFolder = true;
@@ -85,6 +94,16 @@
     viewMode = entry.kind === "insp" ? "sphere" : "original";
     if (entry.kind === "insv") return;
     requestPreview(entry.kind === "insp" ? "panorama" : "original");
+  }
+
+  function toggleChecked(path: string, checked: boolean) {
+    if (checked) checkedPaths.add(path);
+    else checkedPaths.delete(path);
+  }
+
+  function selectAll(checked: boolean) {
+    checkedPaths.clear();
+    if (checked) for (const entry of inspEntries) checkedPaths.add(entry.path);
   }
 
   function changeView(mode: ViewMode) {
@@ -147,14 +166,15 @@
   <title>Orbit — 360° media</title>
 </svelte:head>
 <svelte:window onkeydown={(event) => {
-  if (event.key === "Escape" && expanded) expanded = false;
+  if (event.key === "Escape" && expanded && !exportEntries) expanded = false;
 }} />
 
 <div class="app">
   <header class="toolbar">
     <div class="brand"><img src="/favicon.png" alt="" /> <span>Orbit</span></div>
     <span class="subtitle">360° media workspace</span>
-    <button class="primary" onclick={chooseFolder}>Open folder</button>
+    <button class="secondary" onclick={chooseFolder}>Open folder</button>
+    <button class="primary" disabled={!exportable.length || loadingFolder} onclick={() => exportEntries = [...exportable]}>{checkedEntries.length ? `Export ${checkedEntries.length} selected` : exportable.length ? "Export photo" : "Export"}</button>
   </header>
 
   <div class={["workspace", { expanded }]}>
@@ -184,6 +204,9 @@
             <button class="text-button" disabled={!folder.parent || loadingFolder} onclick={() => folder?.parent && browse(folder.parent)}>↑ Parent folder</button>
             <button class="text-button" disabled={loadingFolder} onclick={() => folder && browse(folder.path)}>Refresh</button>
           </div>
+          {#if inspEntries.length}
+            <label class="select-all"><input type="checkbox" checked={checkedEntries.length === inspEntries.length} indeterminate={checkedEntries.length > 0 && checkedEntries.length < inspEntries.length} disabled={loadingFolder} onchange={event => selectAll(event.currentTarget.checked)} /> Select all INSP photos</label>
+          {/if}
         {/if}
       </div>
       {#if folderError}
@@ -198,14 +221,19 @@
           <p class="muted padded">No supported media in this folder.</p>
         {:else}
           {#each folder.entries as entry (entry.path)}
-            <button class={["file", { active: selected?.path === entry.path }]} onclick={() => select(entry)}>
-              <span class={["file-icon", { directory: entry.kind === "folder" }]} aria-hidden="true">{entry.kind === "folder" ? "DIR" : entry.kind === "jpeg" ? "JPG" : entry.kind.toUpperCase()}</span>
-              <span class="file-label"><strong title={entry.name}>{entry.name}</strong><small>{entry.kind === "folder" ? "Folder" : sizeLabel(entry.size)}</small></span>
-            </button>
+            <div class="file-row">
+              {#if entry.kind === "insp"}
+                <input class="file-check" type="checkbox" checked={checkedPaths.has(entry.path)} aria-label={`Select ${entry.name} for export`} onchange={event => toggleChecked(entry.path, event.currentTarget.checked)} />
+              {:else if inspEntries.length}<span class="selection-spacer" aria-hidden="true"></span>{/if}
+              <button class={["file", { active: selected?.path === entry.path }]} onclick={() => select(entry)}>
+                <span class={["file-icon", { directory: entry.kind === "folder" }]} aria-hidden="true">{entry.kind === "folder" ? "DIR" : entry.kind === "jpeg" ? "JPG" : entry.kind.toUpperCase()}</span>
+                <span class="file-label"><strong title={entry.name}>{entry.name}</strong><small>{entry.kind === "folder" ? "Folder" : sizeLabel(entry.size)}</small></span>
+              </button>
+            </div>
           {/each}
         {/if}
       </div>
-      <footer class="browser-footer">{folder ? `${folder.entries.length} items` : "No folder selected"}</footer>
+      <footer class="browser-footer">{folder ? `${folder.entries.length} items${checkedEntries.length ? ` · ${checkedEntries.length} selected` : ""}` : "No folder selected"}</footer>
     </section>
 
     <main class="viewer" aria-label="Photo preview">
@@ -270,6 +298,10 @@
   </div>
 </div>
 
+{#if exportEntries}
+  <ExportDialog photos={exportEntries} destination={exportDestination} onDestinationChange={path => exportDestination = path} onClose={() => exportEntries = null} />
+{/if}
+
 <style>
   :global(*) { box-sizing: border-box; }
   :global(html) { color-scheme: dark; background: #11151b; }
@@ -284,6 +316,8 @@
   .subtitle { color: #a0aabb; margin-right: auto; }
   .primary { border: 0; border-radius: 5px; background: #a9c0ff; color: #152344; font-weight: 650; padding: 9px 16px; }
   .primary:hover { background: #c2d1ff; }
+  .secondary { border: 1px solid #415068; border-radius: 5px; background: #242e3d; color: #d8dfe9; font-weight: 600; padding: 8px 15px; }
+  .secondary:hover { background: #303e51; }
   .workspace { display: grid; grid-template-columns: 206px 300px minmax(0, 1fr); flex: 1; min-height: 0; }
   .workspace.expanded { grid-template-columns: minmax(0, 1fr); }
   .expanded .sidebar, .expanded .browser { display: none; }
@@ -311,6 +345,12 @@
   .path { margin: 10px 0 3px; font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; text-align: left; }
   .items { overflow-y: auto; flex: 1; padding: 8px; }
   .padded { margin: 8px; line-height: 1.6; }
+  .select-all { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; color: #b9c5d8; font-size: 12px; }
+  input[type="checkbox"] { margin: 0; width: 15px; height: 15px; flex-shrink: 0; accent-color: #a9c0ff; cursor: pointer; }
+  .file-row { display: flex; align-items: center; gap: 5px; }
+  .file-row .file { flex: 1; }
+  .file-row .file-check { margin-left: 4px; }
+  .selection-spacer { flex: 0 0 19px; }
   .file-icon { display: grid; place-items: center; flex: 0 0 38px; height: 32px; font-size: 10px; letter-spacing: .02em; font-weight: 650; color: #bad0ff; background: #2b364a; border: 1px solid #3e4d67; border-radius: 4px; }
   .file-icon.directory { color: #b1d7cd; background: #263c3c; border-color: #3b5351; }
   .browser-footer { border-top: 1px solid #303844; padding: 11px 15px; color: #98a5b9; font-size: 11px; }

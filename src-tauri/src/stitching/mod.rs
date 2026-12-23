@@ -5,7 +5,12 @@ mod metadata;
 mod orientation;
 mod projection;
 
-use std::{fs, io::Cursor, path::Path};
+use std::{
+    fs,
+    io::Cursor,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, ImageReader, RgbImage};
@@ -38,6 +43,33 @@ impl Default for StitchOptions {
 }
 
 fn stitch_bytes(source: &[u8], options: StitchOptions) -> Result<RgbImage> {
+    stitch_bytes_cancellable(source, options, &AtomicBool::new(false))
+}
+
+#[derive(Debug)]
+pub(crate) struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Export cancelled")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+fn check_cancelled(cancelled: &AtomicBool) -> Result<()> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(Cancelled.into());
+    }
+    Ok(())
+}
+
+fn stitch_bytes_cancellable(
+    source: &[u8],
+    options: StitchOptions,
+    cancelled: &AtomicBool,
+) -> Result<RgbImage> {
+    check_cancelled(cancelled)?;
     let calibration = Calibration::read(source)?;
     let width = options.width.unwrap_or(calibration.width);
     ensure!(
@@ -73,6 +105,7 @@ fn stitch_bytes(source: &[u8], options: StitchOptions) -> Result<RgbImage> {
         options.fov,
         options.optical_flow,
         horizon,
+        cancelled,
     )
     .context("Could not stitch the dual-fisheye image")
 }
@@ -86,6 +119,16 @@ pub fn stitch_insp(path: &Path, options: StitchOptions) -> Result<RgbImage> {
 /// Stitch and atomically publish a JPEG with Photo Sphere metadata.
 /// Existing files are protected even if multiple exports use the same path.
 pub fn export_insp(input: &Path, output: &Path, options: StitchOptions) -> Result<(u32, u32)> {
+    export_insp_cancellable(input, output, options, &AtomicBool::new(false))
+}
+
+pub(crate) fn export_insp_cancellable(
+    input: &Path,
+    output: &Path,
+    options: StitchOptions,
+    cancelled: &AtomicBool,
+) -> Result<(u32, u32)> {
+    check_cancelled(cancelled)?;
     ensure!(
         !output.try_exists()?,
         "Output already exists: {}",
@@ -103,8 +146,9 @@ pub fn export_insp(input: &Path, output: &Path, options: StitchOptions) -> Resul
     );
     let modified = fs::metadata(input)?.modified()?;
     let source = fs::read(input).with_context(|| format!("Could not read {}", input.display()))?;
-    let panorama = stitch_bytes(&source, options)?;
-    metadata::write_jpeg(&source, &panorama, output, modified)?;
+    let panorama = stitch_bytes_cancellable(&source, options, cancelled)?;
+    check_cancelled(cancelled)?;
+    metadata::write_jpeg(&source, &panorama, output, modified, cancelled)?;
     Ok(panorama.dimensions())
 }
 

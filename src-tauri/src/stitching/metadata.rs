@@ -2,9 +2,11 @@ use std::{
     fs::FileTimes,
     io::{Cursor, Write},
     path::Path,
+    sync::atomic::AtomicBool,
     time::SystemTime,
 };
 
+use super::check_cancelled;
 use anyhow::{Context, Result, ensure};
 use exif::{Context as ExifContext, Field, In, Tag, Value, experimental::Writer};
 use image::{ImageEncoder, RgbImage, codecs::jpeg::JpegEncoder};
@@ -103,6 +105,7 @@ pub(super) fn write_jpeg(
     panorama: &RgbImage,
     output: &Path,
     modified: SystemTime,
+    cancelled: &AtomicBool,
 ) -> Result<()> {
     let (width, height) = panorama.dimensions();
     let mut bytes = Vec::new();
@@ -112,6 +115,7 @@ pub(super) fn write_jpeg(
         height,
         image::ExtendedColorType::Rgb8,
     )?;
+    check_cancelled(cancelled)?;
     let mut jpeg = Jpeg::from_bytes(bytes.into())?;
     let exif = capture_exif(source, width, height)?;
     ensure!(
@@ -139,6 +143,7 @@ pub(super) fn write_jpeg(
     temp.as_file()
         .set_times(FileTimes::new().set_modified(modified))?;
     temp.as_file().sync_all()?;
+    check_cancelled(cancelled)?;
     temp.persist_noclobber(output)
         .with_context(|| format!("Could not publish {}", output.display()))?;
     Ok(())

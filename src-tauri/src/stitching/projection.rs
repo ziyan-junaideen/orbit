@@ -1,4 +1,7 @@
-use std::f32::consts::{PI, TAU};
+use std::{
+    f32::consts::{PI, TAU},
+    sync::atomic::AtomicBool,
+};
 
 use anyhow::Result;
 use image::RgbImage;
@@ -10,6 +13,7 @@ use opencv::{
 };
 
 use super::calibration::{Calibration, Lens};
+use super::check_cancelled;
 use super::orientation::HorizonFrame;
 
 const STRIP_WIDTH: usize = 2048;
@@ -175,7 +179,9 @@ pub(super) fn render(
     fov: f32,
     optical_flow: bool,
     horizon: HorizonFrame,
+    cancelled: &AtomicBool,
 ) -> Result<RgbImage> {
+    check_cancelled(cancelled)?;
     let source = Mat::new_rows_cols_with_bytes::<Vec3b>(
         image.height() as i32,
         image.width() as i32,
@@ -198,6 +204,7 @@ pub(super) fn render(
 
     // Render bands to avoid holding full-resolution coordinate maps for both lenses.
     for start in (0..height as usize).step_by(BAND_HEIGHT) {
+        check_cancelled(cancelled)?;
         let end = (start + BAND_HEIGHT).min(height as usize);
         let mut coordinates = Vec::with_capacity((end - start) * width as usize);
         let mut blend = Vec::new();
