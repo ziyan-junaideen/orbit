@@ -152,7 +152,7 @@
     expanded = false;
   }
 
-  async function browse(path: string) {
+  async function browse(path: string, file: string | null = null) {
     const request = ++folderRequest;
     pendingFolderPath = path;
     if (path !== folder?.path) {
@@ -164,7 +164,13 @@
     loadingFolder = true;
     try {
       const result = await invoke<Folder>("list_folder", { path });
-      if (request === folderRequest) folder = result;
+      if (request !== folderRequest) return;
+      folder = result;
+      if (file) {
+        const entry = result.entries.find(item => item.path === file);
+        if (entry) select(entry);
+        else folderError = "The requested file is no longer available.";
+      }
     } catch (error) {
       if (request === folderRequest) folderError = String(error);
     } finally {
@@ -376,6 +382,13 @@
     let disposed = false;
     let unlisten: (() => void) | undefined;
     let fallback: ReturnType<typeof setInterval> | undefined;
+    void invoke<{ folder: string; file: string | null } | null>("launch_target")
+      .then(target => {
+        if (!disposed && folderRequest === 0 && target) return browse(target.folder, target.file);
+      })
+      .catch(error => {
+        if (!disposed && folderRequest === 0) folderError = String(error);
+      });
     // Register before reading the initial device list to avoid missing a
     // connection or unmount between the first query and subscription.
     void listen("devices-changed", refreshSources).then(stop => {

@@ -8,6 +8,17 @@ use std::path::PathBuf;
 use tauri::async_runtime::spawn_blocking;
 
 #[tauri::command]
+async fn launch_target() -> Result<Option<library::LaunchTarget>, String> {
+    let Some(path) = std::env::args_os().nth(1) else {
+        return Ok(None);
+    };
+    spawn_blocking(move || library::launch_target(path.into()))
+        .await
+        .map_err(|error| error.to_string())?
+        .map(Some)
+}
+
+#[tauri::command]
 async fn mounted_sources() -> Result<Vec<devices::Source>, String> {
     spawn_blocking(devices::sources)
         .await
@@ -100,6 +111,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            launch_target,
             mounted_sources,
             mount_device,
             list_folder,

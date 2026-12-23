@@ -83,6 +83,42 @@ fn media_kind(path: &Path) -> Option<MediaKind> {
     }
 }
 
+#[derive(Serialize, Debug)]
+pub struct LaunchTarget {
+    folder: String,
+    file: Option<String>,
+}
+
+pub fn launch_target(path: PathBuf) -> Result<LaunchTarget, String> {
+    let path = path
+        .canonicalize()
+        .map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+    let text = path.to_str().ok_or("Orbit requires a UTF-8 path.")?;
+    if path.is_dir() {
+        return Ok(LaunchTarget {
+            folder: text.to_owned(),
+            file: None,
+        });
+    }
+    if !path.is_file() || media_kind(&path).is_none() {
+        return Err("Open a folder or an INSP, INSV or JPEG file.".into());
+    }
+    if path
+        .file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
+    {
+        return Err("Hidden files are excluded from the media library.".into());
+    }
+    Ok(LaunchTarget {
+        folder: path
+            .parent()
+            .and_then(Path::to_str)
+            .ok_or("Missing parent folder.")?
+            .to_owned(),
+        file: Some(text.to_owned()),
+    })
+}
+
 pub fn list_folder(path: PathBuf) -> Result<Folder, String> {
     let path = path.canonicalize().map_err(|error| error.to_string())?;
     let mut entries = Vec::new();
@@ -322,6 +358,34 @@ pub fn panorama_preview(path: PathBuf) -> Result<Preview, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_targets_match_library_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let folder = launch_target(root.clone()).unwrap();
+        assert_eq!(folder.folder, root.to_str().unwrap());
+        assert!(folder.file.is_none());
+        for name in ["Camera 01.INSP", "clip.InSv", "360°.jpeg"] {
+            let path = root.join(name);
+            fs::write(&path, []).unwrap();
+            let target = launch_target(path).unwrap();
+            let listing = list_folder(target.folder.into()).unwrap();
+            assert!(
+                listing
+                    .entries
+                    .iter()
+                    .any(|entry| Some(&entry.path) == target.file.as_ref())
+            );
+        }
+        assert!(launch_target(root.join("missing.insp")).is_err());
+        for name in ["notes.txt", ".hidden.insp"] {
+            let path = root.join(name);
+            fs::write(&path, []).unwrap();
+            assert!(launch_target(path).is_err());
+        }
+    }
+
     use image::{ImageFormat, Rgb, RgbImage};
 
     #[test]
