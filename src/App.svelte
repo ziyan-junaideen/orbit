@@ -5,11 +5,12 @@
   import { listen } from "@tauri-apps/api/event";
   import { open } from "@tauri-apps/plugin-dialog";
   import ExportDialog from "./ExportDialog.svelte";
+  import { formatDuration, type VideoDetails } from "./video";
 
   type Source = { id: string; name: string; mountPath: string | null; browsePath: string | null; devicePath: string | null };
-  type PhotoDetails = { dimensions: [number, number]; captureDate: string | null };
-  type Entry = { name: string; path: string; kind: "folder" | "insp" | "insv" | "jpeg"; size: number; modifiedAt: number | null } & Partial<PhotoDetails>;
-  type Thumbnail = { url: string; details: PhotoDetails };
+  type MediaDetails = { dimensions: [number, number]; captureDate: string | null; duration?: number; frameRate?: number };
+  type Entry = { name: string; path: string; kind: "folder" | "insp" | "insv" | "jpeg"; size: number; modifiedAt: number | null } & Partial<MediaDetails>;
+  type Thumbnail = { url: string; details: MediaDetails };
   type Folder = { path: string; parent: string | null; entries: Entry[] };
   type Preview = { url: string; width: number; height: number; isPanorama: boolean };
   type ViewMode = "sphere" | "flat" | "original";
@@ -64,9 +65,9 @@
   const loadingPreview = $derived(!!selected && selected.kind !== "insv" && !preview && !previewError);
   const hasPanorama = $derived(selected?.kind === "insp" || original?.isPanorama === true);
   const filtered = $derived(!!search.trim() || mediaFilter !== "all");
-  const photoEntries = $derived(folder?.entries.filter(entry => entry.kind === "insp" || entry.kind === "jpeg") ?? []);
+  const mediaEntries = $derived(folder?.entries.filter(entry => entry.kind !== "folder") ?? []);
   const entriesByPath = $derived(new Map((folder?.entries ?? []).map(entry => [entry.path, entry])));
-  const metadataComplete = $derived(metadataCount === photoEntries.length);
+  const metadataComplete = $derived(metadataCount === mediaEntries.length);
   const shownEntries = $derived.by(() => {
     const query = search.trim().toLocaleLowerCase();
     // Keep date ordering stable during incremental metadata reads, then
@@ -76,11 +77,11 @@
       entry.name.toLocaleLowerCase().includes(query) && (entry.kind === "folder" || mediaFilter === "all" || entry.kind === mediaFilter)
     ).sort((a, b) => compareEntries(a, b, sortMode, useCaptureDates));
   });
-  const inspEntries = $derived(folder?.entries.filter(entry => entry.kind === "insp") ?? []);
-  const shownInspEntries = $derived(shownEntries.filter(entry => entry.kind === "insp"));
-  const checkedEntries = $derived(inspEntries.filter(entry => checkedPaths.has(entry.path)));
-  const checkedShownCount = $derived(shownInspEntries.filter(entry => checkedPaths.has(entry.path)).length);
-  const exportable = $derived(checkedEntries.length ? checkedEntries : selected?.kind === "insp" ? [selected] : []);
+  const convertibleEntries = $derived(folder?.entries.filter(entry => entry.kind === "insp" || entry.kind === "insv") ?? []);
+  const shownConvertibleEntries = $derived(shownEntries.filter(entry => entry.kind === "insp" || entry.kind === "insv"));
+  const checkedEntries = $derived(convertibleEntries.filter(entry => checkedPaths.has(entry.path)));
+  const checkedShownCount = $derived(shownConvertibleEntries.filter(entry => checkedPaths.has(entry.path)).length);
+  const exportable = $derived(checkedEntries.length ? checkedEntries : (selected?.kind === "insp" || selected?.kind === "insv") ? [selected] : []);
 
   function withinMount(path: string | null | undefined, mount: string | null) {
     return !!path && !!mount && (path === mount || path.startsWith(mount + "/"));
@@ -208,7 +209,7 @@
   }
 
   function selectAll(checked: boolean) {
-    for (const entry of shownInspEntries) toggleChecked(entry.path, checked);
+    for (const entry of shownConvertibleEntries) toggleChecked(entry.path, checked);
   }
 
   function compareEntries(a: Entry, b: Entry, mode: SortMode, useCaptureDates: boolean) {
@@ -259,7 +260,7 @@
     };
   }
 
-  function indexDetails(path: string, details?: PhotoDetails) {
+  function indexDetails(path: string, details?: MediaDetails) {
     const entry = entriesByPath.get(path);
     if (!entry) return;
     if (details) Object.assign(entry, details);
@@ -275,7 +276,7 @@
     // then index the remaining headers for capture-date sorting. Preview
     // and export requests pause the queue after the current read.
     try {
-      while (!loadingFolder && !processingPreview && !exportEntries && !expanded) {
+      while (!loadingFolder && !processingPreview && !exportEntries && !expanded && selected?.kind !== "insv") {
         const request = folderRequest;
         const thumbnailPath = [...visibleThumbnails].find(path => !thumbnails.has(path));
         const evict = thumbnails.size >= thumbnailCacheLimit ? [...thumbnails.keys()].find(path => !visibleThumbnails.has(path)) : undefined;
@@ -283,7 +284,8 @@
           if (evict) thumbnails.delete(evict);
           let result: Thumbnail | null = null;
           try {
-            result = await invoke<Thumbnail>("photo_thumbnail", { path: thumbnailPath });
+            const command = entriesByPath.get(thumbnailPath)?.kind === "insv" ? "video_thumbnail" : "photo_thumbnail";
+            result = await invoke<Thumbnail>(command, { path: thumbnailPath });
           } catch {
             // A corrupt or disconnected photo retains its file-type icon.
           }
@@ -293,13 +295,13 @@
           }
           continue;
         }
-        while (metadataCursor < photoEntries.length && indexedPaths.has(photoEntries[metadataCursor].path)) metadataCursor++;
-        const entry = photoEntries[metadataCursor];
+        while (metadataCursor < mediaEntries.length && indexedPaths.has(mediaEntries[metadataCursor].path)) metadataCursor++;
+        const entry = mediaEntries[metadataCursor];
         if (!entry) break;
         metadataCursor++;
-        let details: PhotoDetails | undefined;
+        let details: MediaDetails | undefined;
         try {
-          details = await invoke<PhotoDetails>("photo_metadata", { path: entry.path });
+          details = await invoke<MediaDetails>(entry.kind === "insv" ? "video_metadata" : "photo_metadata", { path: entry.path });
         } catch {
           // Unreadable metadata leaves the filesystem date available.
         }
@@ -407,7 +409,7 @@
     <div class="brand"><img src="/favicon.png" alt="" /> <span>Orbit</span></div>
     <span class="subtitle">360° media workspace</span>
     <button class="secondary" onclick={chooseFolder}>Open folder</button>
-    <button class="primary" disabled={!exportable.length || loadingFolder} onclick={() => { exportDeviceRemoved = false; exportEntries = [...exportable]; }}>{checkedEntries.length ? `Export ${checkedEntries.length} selected` : exportable.length ? "Export photo" : "Export"}</button>
+    <button class="primary" disabled={!exportable.length || loadingFolder} onclick={() => { exportDeviceRemoved = false; exportEntries = [...exportable]; }}>{checkedEntries.length ? `Export ${checkedEntries.length} selected` : exportable.length ? selected?.kind === "insv" ? "Export video" : "Export photo" : "Export"}</button>
   </header>
 
   <div class={["workspace", { expanded }]}>
@@ -450,10 +452,10 @@
               </select>
             </div>
           </div>
-          {#if shownInspEntries.length || checkedEntries.length}
+          {#if shownConvertibleEntries.length || checkedEntries.length}
             <div class="selection-actions">
-              {#if shownInspEntries.length}
-                <label class="select-all"><input type="checkbox" checked={checkedShownCount === shownInspEntries.length} indeterminate={checkedShownCount > 0 && checkedShownCount < shownInspEntries.length} disabled={loadingFolder} onchange={event => selectAll(event.currentTarget.checked)} /> {filtered ? "Select shown INSP photos" : "Select all INSP photos"}</label>
+              {#if shownConvertibleEntries.length}
+                <label class="select-all"><input type="checkbox" checked={checkedShownCount === shownConvertibleEntries.length} indeterminate={checkedShownCount > 0 && checkedShownCount < shownConvertibleEntries.length} disabled={loadingFolder} onchange={event => selectAll(event.currentTarget.checked)} /> {shownConvertibleEntries.some(entry => entry.kind === "insv") ? (filtered ? "Select shown INSP/INSV files" : "Select all INSP/INSV files") : (filtered ? "Select shown INSP photos" : "Select all INSP photos")}</label>
               {/if}
               {#if checkedEntries.length}<button class="text-button" onclick={() => checkedPaths.clear()}>Clear</button>{/if}
             </div>
@@ -475,21 +477,21 @@
         {:else}
           {#each shownEntries as entry (entry.path)}
             <div class="file-row">
-              {#if entry.kind === "insp"}
+              {#if entry.kind === "insp" || entry.kind === "insv"}
                 <input class="file-check" type="checkbox" checked={checkedPaths.has(entry.path)} aria-label={`Select ${entry.name} for export`} onchange={event => toggleChecked(entry.path, event.currentTarget.checked)} />
-              {:else if inspEntries.length}<span class="selection-spacer" aria-hidden="true"></span>{/if}
+              {:else if convertibleEntries.length}<span class="selection-spacer" aria-hidden="true"></span>{/if}
               <button class={["file", { active: selected?.path === entry.path }]} onclick={() => select(entry)}>
-                {#if entry.kind === "insp" || entry.kind === "jpeg"}
+                {#if entry.kind !== "folder"}
                   <span class="file-thumbnail" {@attach node => watchThumbnail(node, entry.path)} aria-hidden="true">
-                    {#if thumbnails.get(entry.path)}<img src={thumbnails.get(entry.path) ?? ""} alt="" />{:else}<span class="file-icon">{entry.kind === "jpeg" ? "JPG" : "INSP"}</span>{/if}
+                    {#if thumbnails.get(entry.path)}<img src={thumbnails.get(entry.path) ?? ""} alt="" />{:else}<span class="file-icon">{entry.kind === "jpeg" ? "JPG" : entry.kind.toUpperCase()}</span>{/if}
                   </span>
                 {:else}
-                  <span class={["file-icon", "file-thumbnail", { directory: entry.kind === "folder" }]} aria-hidden="true">{entry.kind === "folder" ? "DIR" : "INSV"}</span>
+                  <span class={["file-icon", "file-thumbnail", { directory: entry.kind === "folder" }]} aria-hidden="true">DIR</span>
                 {/if}
                 <span class="file-label">
                   <strong title={entry.name}>{entry.name}</strong>
                   {#if entry.kind === "folder"}<small>Folder</small>{:else}
-                    <small title={`${entry.kind.toUpperCase()} · ${dimensionsLabel(entry) ? `${dimensionsLabel(entry)} px · ` : ""}${sizeLabel(entry.size)}`}>{dimensionsLabel(entry) ? `${dimensionsLabel(entry)} · ` : ""}{sizeLabel(entry.size)}</small>
+                    <small title={`${entry.kind.toUpperCase()} · ${dimensionsLabel(entry) ? `${dimensionsLabel(entry)} px · ` : ""}${sizeLabel(entry.size)}`}>{dimensionsLabel(entry) ? `${dimensionsLabel(entry)} · ` : ""}{sizeLabel(entry.size)}{entry.duration != null ? ` · ${formatDuration(entry.duration)}` : ""}</small>
                     {#if dateLabel(entry)}<small title={dateLabel(entry, true)}>{dateLabel(entry)}</small>{/if}
                   {/if}
                 </span>
@@ -502,7 +504,7 @@
         {#if folder}
           <span>{filtered ? `${shownEntries.length} of ${folder.entries.length}` : folder.entries.length} items</span>
           {#if checkedEntries.length}<span>{checkedEntries.length} selected{checkedEntries.length > checkedShownCount ? ` (${checkedEntries.length - checkedShownCount} hidden)` : ""}</span>{/if}
-          {#if !metadataComplete && !loadingFolder}<span class="index-status">Reading photo details… {metadataCount}/{photoEntries.length}</span>{/if}
+          {#if !metadataComplete && !loadingFolder}<span class="index-status">Reading media details… {metadataCount}/{mediaEntries.length}</span>{/if}
         {:else}No folder selected{/if}
       </footer>
     </section>
@@ -527,7 +529,7 @@
           {/if}
         </div>
       </div>
-      <div class={["canvas", { spherical: viewMode === "sphere" && !!preview }]} aria-busy={loadingPreview}>
+      <div class={["canvas", { spherical: (viewMode === "sphere" && !!preview) || selected?.kind === "insv" }]} aria-busy={loadingPreview}>
         {#if loadingPreview}
           <div class="empty" role="status"><span class="spinner"></span><p>{previewKind === "panorama" ? "Stitching 360° preview…" : "Loading photo…"}</p></div>
         {:else if previewError}
@@ -551,15 +553,23 @@
             <img class="photo" src={preview.url} alt={`Preview of ${selected.name}`} />
           {/if}
         {:else if selected?.kind === "insv"}
-          <div class="empty"><div class="empty-icon" aria-hidden="true">▷</div><h3>Video selected</h3><p>INSV video playback is planned.</p></div>
+          {#key selected.path}
+            {#await import("./VideoPreview.svelte")}
+              <div class="empty" role="status"><p>Loading video viewer…</p></div>
+            {:then { default: VideoPreview }}
+              <VideoPreview path={selected.path} name={selected.name} suspended={!!exportEntries} onDetails={(details: VideoDetails) => selected && indexDetails(selected.path, details)} />
+            {:catch}
+              <div class="empty" role="alert">Could not load the video viewer.</div>
+            {/await}
+          {/key}
         {:else}
-          <div class="empty"><div class="empty-icon" aria-hidden="true">◉</div><h3>No photo selected</h3><p>Select an INSP or JPEG photo from the library.</p></div>
+          <div class="empty"><div class="empty-icon" aria-hidden="true">◉</div><h3>No photo selected</h3><p>Select a photo or INSV video from the library.</p></div>
         {/if}
       </div>
       {#if selected}
         <div class="photo-info">
           <strong title={selected.name}>{selected.name}</strong>
-          <span>{selected.dimensions ? `${dimensionsLabel(selected)} px · ` : preview && previewKind === "original" ? `${preview.width} × ${preview.height} px · ` : ""}{sizeLabel(selected.size)}</span>
+          <span>{selected.dimensions ? `${dimensionsLabel(selected)} px · ` : preview && previewKind === "original" ? `${preview.width} × ${preview.height} px · ` : ""}{sizeLabel(selected.size)}{selected.duration != null ? ` · ${formatDuration(selected.duration)}` : ""}</span>
           {#if dateLabel(selected)}<span>{dateLabel(selected, true)}</span>{/if}
           {#if selected.kind === "insp"}
             <span class="notice">{viewMode === "original" ? "Original dual-fisheye photo" : `Stitched panorama${preview ? ` · ${preview.width} × ${preview.height} preview` : ""}`}</span>
@@ -571,7 +581,7 @@
 </div>
 
 {#if exportEntries}
-  <ExportDialog photos={exportEntries} destination={exportDestination} deviceRemoved={exportDeviceRemoved} onDestinationChange={path => exportDestination = path} onClose={() => { exportEntries = null; void processLibraryMedia(); }} />
+  <ExportDialog media={exportEntries} destination={exportDestination} deviceRemoved={exportDeviceRemoved} onDestinationChange={path => exportDestination = path} onClose={() => { exportEntries = null; void processLibraryMedia(); }} />
 {/if}
 
 <style>

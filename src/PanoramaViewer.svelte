@@ -2,10 +2,17 @@
   import { onMount } from "svelte";
   import {
     Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, SphereGeometry,
-    RepeatWrapping, SRGBColorSpace, TextureLoader, Vector3, WebGLRenderer,
+    CanvasTexture, RepeatWrapping, SRGBColorSpace, ShaderMaterial, TextureLoader, Vector2, Vector3, WebGLRenderer,
   } from "three";
 
-  let { url, name }: { url: string; name: string } = $props();
+  import type { VideoGeometry } from "./video";
+
+  let { url = "", name, video, geometry: videoGeometry }: {
+    url?: string;
+    name: string;
+    video?: HTMLVideoElement;
+    geometry?: VideoGeometry;
+  } = $props();
 
   const defaultFov = 70;
   const minFov = 25;
@@ -90,13 +97,70 @@
     event.preventDefault();
   }
 
+  // Match the Rust projector's lens orientation, equidistant radial model,
+  // gravity basis and smooth overlap blend. Sample the decoded video directly
+  // on the GPU, so opening a multi-gigabyte INSV needs no intermediate render.
+  function videoMaterial(texture: CanvasTexture, geometry: VideoGeometry) {
+    const { calibration, horizon, fov } = geometry;
+    const lens = (value: typeof calibration.left) => new Vector3(value.x, value.y, value.radius);
+    return new ShaderMaterial({
+      uniforms: {
+        sourceVideo: { value: texture },
+        sourceSize: { value: new Vector2(calibration.width, calibration.height) },
+        leftLens: { value: lens(calibration.left) },
+        rightLens: { value: lens(calibration.right) },
+        focal: { value: calibration.height / 2 / (fov / 2 * Math.PI / 180) },
+        meanRadius: { value: (calibration.left.radius + calibration.right.radius) / 2 },
+        horizonRight: { value: new Vector3(...horizon.right) },
+        horizonUp: { value: new Vector3(...horizon.up) },
+        horizonForward: { value: new Vector3(...horizon.forward) },
+      },
+      vertexShader: `
+        varying vec2 sphereUv;
+        void main() {
+          sphereUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D sourceVideo;
+        uniform vec2 sourceSize;
+        uniform vec3 leftLens, rightLens;
+        uniform float focal, meanRadius;
+        uniform vec3 horizonRight, horizonUp, horizonForward;
+        varying vec2 sphereUv;
+        const float PI = 3.141592653589793;
+        vec4 sampleLens(vec3 ray, vec3 lens, float direction) {
+          float angle = acos(clamp(ray.z * direction, -1.0, 1.0));
+          float scale = angle * focal * lens.z / meanRadius / max(length(ray.xy), 1e-8);
+          vec2 pixel = lens.xy + vec2(-direction * ray.y, -ray.x) * scale;
+          vec2 coord = (pixel + 0.5) / sourceSize;
+          if (coord.x < 0.0 || coord.x > 1.0 || coord.y < 0.0 || coord.y > 1.0) return vec4(0.0, 0.0, 0.0, 1.0);
+          return texture2D(sourceVideo, vec2(coord.x, 1.0 - coord.y));
+        }
+        void main() {
+          float lon = (sphereUv.x - 0.5) * 2.0 * PI;
+          float lat = (sphereUv.y - 0.5) * PI;
+          vec3 ray = horizonRight * (cos(lat) * sin(lon))
+                   + horizonUp * sin(lat)
+                   + horizonForward * (cos(lat) * cos(lon));
+          float beta = asin(clamp(ray.z, -1.0, 1.0));
+          float blendAngle = 1.8 * PI / 180.0;
+          if (beta <= -blendAngle) gl_FragColor = sampleLens(ray, leftLens, -1.0);
+          else if (beta >= blendAngle) gl_FragColor = sampleLens(ray, rightLens, 1.0);
+          else gl_FragColor = mix(sampleLens(ray, leftLens, -1.0), sampleLens(ray, rightLens, 1.0), smoothstep(-blendAngle, blendAngle, beta));
+        }
+      `,
+    });
+  }
+
   onMount(() => {
     let renderer: WebGLRenderer;
     try {
       renderer = new WebGLRenderer({ canvas, antialias: false });
     } catch {
       loading = false;
-      error = "WebGL is unavailable. Switch to Flat to view the panorama.";
+      error = `WebGL is unavailable. Switch to ${video ? "Original" : "Flat"} to view the media.`;
       return;
     }
 
@@ -106,7 +170,19 @@
     // Turn the sphere inside out and put the middle of the JPEG straight ahead.
     const geometry = new SphereGeometry(1, 96, 64);
     geometry.scale(-1, 1, 1);
-    const material = new MeshBasicMaterial();
+    // Upload a bounded preview frame through a canvas. Linux WebKit's native
+    // media textures are not consistently available to WebGL on all drivers.
+    const videoCanvas = video && videoGeometry ? document.createElement("canvas") : null;
+    if (videoCanvas && videoGeometry) {
+      videoCanvas.width = Math.min(1920, videoGeometry.calibration.width);
+      videoCanvas.height = videoCanvas.width / 2;
+    }
+    const videoContext = videoCanvas?.getContext("2d");
+    const videoTexture = videoCanvas ? new CanvasTexture(videoCanvas) : null;
+    let lastVideoTime = -1;
+    const material = videoTexture && videoGeometry
+      ? videoMaterial(videoTexture, videoGeometry)
+      : new MeshBasicMaterial();
     const sphere = new Mesh(geometry, material);
     sphere.rotation.y = -Math.PI / 2;
     scene.add(sphere);
@@ -130,12 +206,28 @@
         camera.lookAt(direction);
         camera.fov = fov;
         camera.updateProjectionMatrix();
+        if (video && videoCanvas && videoContext && videoTexture &&
+            video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+            video.currentTime !== lastVideoTime) {
+          videoContext.drawImage(video, 0, 0, videoCanvas.width, videoCanvas.height);
+          videoTexture.needsUpdate = true;
+          lastVideoTime = video.currentTime;
+        }
         renderer.render(scene, camera);
+        if (video && !video.paused && !video.ended) redraw();
       });
     };
 
-    const texture = new TextureLoader().load(url, (loaded) => {
-      if (disposed) return;
+    function videoFrame() {
+      if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+      lastVideoTime = -1;
+      textureReady = true;
+      loading = false;
+      redraw();
+    }
+
+    const texture = videoTexture ?? new TextureLoader().load(url, loaded => {
+      if (disposed || !(material instanceof MeshBasicMaterial)) return;
       loaded.colorSpace = SRGBColorSpace;
       loaded.wrapS = RepeatWrapping;
       material.map = loaded;
@@ -149,6 +241,12 @@
       error = "Could not load the panorama texture.";
     });
 
+    const videoEvents = ["loadeddata", "play", "pause", "seeked", "timeupdate"];
+    if (videoTexture && video) {
+      for (const event of videoEvents) video.addEventListener(event, videoFrame);
+      videoFrame();
+    }
+
     function resize() {
       const width = Math.max(1, canvas.clientWidth);
       const height = Math.max(1, canvas.clientHeight);
@@ -159,7 +257,7 @@
 
     function contextLost(event: Event) {
       event.preventDefault();
-      error = "The graphics context was lost. Switch to Flat to view the panorama.";
+      error = `The graphics context was lost. Switch to ${video ? "Original" : "Flat"} to view the media.`;
     }
 
     function contextRestored() {
@@ -180,6 +278,7 @@
       canvas.removeEventListener("wheel", wheel);
       canvas.removeEventListener("webglcontextlost", contextLost);
       canvas.removeEventListener("webglcontextrestored", contextRestored);
+      if (video) for (const event of videoEvents) video.removeEventListener(event, videoFrame);
       texture.dispose();
       material.dispose();
       geometry.dispose();

@@ -196,27 +196,51 @@ pub(super) fn render(
         .map(|flow| flow.pixels.data_typed::<Vec2f>())
         .transpose()?;
     let height = width / 2;
-    let longitudes: Vec<_> = (0..width)
-        .map(|col| (((col as f32 + 0.5) / width as f32) * TAU - PI).sin_cos())
-        .collect();
+    let longitudes = longitudes(width);
     let mut output = Vec::with_capacity(width as usize * height as usize * 3);
-    let blend_limit = BLEND_ANGLE.sin();
 
     // Render bands to avoid holding full-resolution coordinate maps for both lenses.
     for start in (0..height as usize).step_by(BAND_HEIGHT) {
         check_cancelled(cancelled)?;
         let end = (start + BAND_HEIGHT).min(height as usize);
-        let mut coordinates = Vec::with_capacity((end - start) * width as usize);
+        let band = BandMap::new(
+            &projection,
+            width,
+            start..end,
+            &longitudes,
+            horizon,
+            flow_pixels,
+        );
+        band.render(&source, width, imgproc::INTER_CUBIC, &mut output)?;
+    }
+    RgbImage::from_raw(width, height, output)
+        .ok_or_else(|| anyhow::anyhow!("Invalid panorama buffer"))
+}
+
+struct BandMap {
+    coordinates: Vec<Vec2f>,
+    blend: Vec<BlendPixel>,
+}
+
+impl BandMap {
+    fn new(
+        projection: &Projection,
+        width: u32,
+        rows: std::ops::Range<usize>,
+        longitudes: &[(f32, f32)],
+        horizon: HorizonFrame,
+        flow_pixels: Option<&[Vec2f]>,
+    ) -> Self {
+        let calibration = projection.calibration;
+        let height = width / 2;
+        let mut coordinates = Vec::with_capacity(rows.len() * width as usize);
         let mut blend = Vec::new();
-        for row in start..end {
+        let blend_limit = BLEND_ANGLE.sin();
+        for row in rows {
             let latitude = PI / 2.0 - (row as f32 + 0.5) / height as f32 * PI;
             let (y, cos_lat) = latitude.sin_cos();
-            for &(sin_lon, cos_lon) in &longitudes {
-                // Rotate the world ray into the raw camera's frame before
-                // choosing the lens and sampling its seam correction.
+            for &(sin_lon, cos_lon) in longitudes {
                 let (x, y, z) = horizon.camera_direction(cos_lat * sin_lon, y, cos_lat * cos_lon);
-                // Outside the blend interval the contributing lens has zero
-                // displacement, so only its direct projection is needed.
                 if z.abs() >= blend_limit {
                     let (lens, sign) = if z < 0.0 {
                         (calibration.left, -1.0)
@@ -244,28 +268,33 @@ pub(super) fn render(
                 coordinates.push(projection.map(alpha - da * weight, beta - db * weight, false));
             }
         }
-        let map = Mat::new_rows_cols_with_data((end - start) as i32, width as i32, &coordinates)?;
+        Self { coordinates, blend }
+    }
+
+    fn render(
+        &self,
+        source: &impl ToInputArray,
+        width: u32,
+        interpolation: i32,
+        output: &mut Vec<u8>,
+    ) -> Result<()> {
+        let rows = self.coordinates.len() / width as usize;
+        let map = Mat::new_rows_cols_with_data(rows as i32, width as i32, &self.coordinates)?;
         let mut band = Mat::default();
-        imgproc::remap_def(
-            &source,
-            &mut band,
-            &map,
-            &core::no_array(),
-            imgproc::INTER_CUBIC,
-        )?;
+        imgproc::remap_def(source, &mut band, &map, &core::no_array(), interpolation)?;
         let band_pixels = band.data_typed_mut::<Vec3b>()?;
 
         // OpenCV remap limits each axis to 32767 pixels.
-        for batch in blend.chunks(REMAP_BATCH) {
+        for batch in self.blend.chunks(REMAP_BATCH) {
             let right_coordinates: Vec<_> = batch.iter().map(|pixel| pixel.right).collect();
             let right_map = Mat::from_slice(&right_coordinates)?;
             let mut samples = Mat::default();
             imgproc::remap_def(
-                &source,
+                source,
                 &mut samples,
                 &right_map,
                 &core::no_array(),
-                imgproc::INTER_CUBIC,
+                interpolation,
             )?;
             for (pixel, right) in batch.iter().zip(samples.data_typed::<Vec3b>()?) {
                 let left = &mut band_pixels[pixel.index];
@@ -277,7 +306,71 @@ pub(super) fn render(
             }
         }
         output.extend_from_slice(band.data_bytes()?);
+        Ok(())
     }
-    RgbImage::from_raw(width, height, output)
-        .ok_or_else(|| anyhow::anyhow!("Invalid panorama buffer"))
+}
+
+/// A fixed lens mapping with cached coordinates for consecutive video frames.
+/// A stable seam blend avoids frame-to-frame optical-flow flicker.
+pub(super) struct FixedProjection {
+    width: u32,
+    calibration: Calibration,
+    bands: Vec<BandMap>,
+}
+
+impl FixedProjection {
+    pub(super) fn new(
+        calibration: Calibration,
+        width: u32,
+        fov: f32,
+        horizon: HorizonFrame,
+        cancelled: &AtomicBool,
+    ) -> Result<Self> {
+        let projection = Projection::new(calibration, fov);
+        let longitudes = longitudes(width);
+        let height = width as usize / 2;
+        let mut bands = Vec::new();
+        for start in (0..height).step_by(BAND_HEIGHT) {
+            check_cancelled(cancelled)?;
+            let end = (start + BAND_HEIGHT).min(height);
+            bands.push(BandMap::new(
+                &projection,
+                width,
+                start..end,
+                &longitudes,
+                horizon,
+                None,
+            ));
+        }
+        Ok(Self {
+            width,
+            calibration,
+            bands,
+        })
+    }
+
+    pub(super) fn render(
+        &self,
+        frame: &[u8],
+        output: &mut Vec<u8>,
+        cancelled: &AtomicBool,
+    ) -> Result<()> {
+        let source = Mat::new_rows_cols_with_bytes::<Vec3b>(
+            self.calibration.height as i32,
+            self.calibration.width as i32,
+            frame,
+        )?;
+        output.clear();
+        for band in &self.bands {
+            check_cancelled(cancelled)?;
+            band.render(&source, self.width, imgproc::INTER_LINEAR, output)?;
+        }
+        Ok(())
+    }
+}
+
+fn longitudes(width: u32) -> Vec<(f32, f32)> {
+    (0..width)
+        .map(|col| (((col as f32 + 0.5) / width as f32) * TAU - PI).sin_cos())
+        .collect()
 }

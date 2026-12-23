@@ -1,9 +1,10 @@
 use std::io::Cursor;
 
 use exif::{In, Tag, Value};
+use serde::Serialize;
 
 /// Orthonormal basis mapping a level panorama into the camera's coordinates.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub(super) struct HorizonFrame {
     right: [f32; 3],
     up: [f32; 3],

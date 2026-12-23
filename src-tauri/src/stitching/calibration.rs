@@ -1,13 +1,14 @@
 use anyhow::{Context, Result, ensure};
+use serde::Serialize;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub(super) struct Lens {
     pub radius: f32,
     pub x: f32,
     pub y: f32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub(super) struct Calibration {
     pub left: Lens,
     pub right: Lens,

@@ -4,6 +4,8 @@ mod calibration;
 mod metadata;
 mod orientation;
 mod projection;
+mod video;
+pub(crate) use video::{VideoGeometry, VideoProjector};
 
 use std::{
     fs,
@@ -57,7 +59,7 @@ impl std::fmt::Display for Cancelled {
 
 impl std::error::Error for Cancelled {}
 
-fn check_cancelled(cancelled: &AtomicBool) -> Result<()> {
+pub(crate) fn check_cancelled(cancelled: &AtomicBool) -> Result<()> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(Cancelled.into());
     }

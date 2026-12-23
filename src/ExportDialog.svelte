@@ -3,18 +3,19 @@
   import { Channel, invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
 
-  type Photo = { name: string; path: string };
+  type Media = { name: string; path: string; kind: string };
   type ExportResult =
     | { status: "exported"; output: string; width: number; height: number }
     | { status: "failed"; error: string }
     | { status: "cancelled" };
-  type Item = Photo & { result: ExportResult | { status: "pending" | "exporting" } };
+  type Item = Media & { fraction?: number; result: ExportResult | { status: "pending" | "exporting" } };
   type ExportUpdate =
     | { type: "started"; index: number }
-    | { type: "finished"; index: number; result: ExportResult };
+    | { type: "finished"; index: number; result: ExportResult }
+    | { type: "progress"; index: number; fraction: number };
 
-  let { photos, destination, deviceRemoved, onDestinationChange, onClose }: {
-    photos: Photo[];
+  let { media, destination, deviceRemoved, onDestinationChange, onClose }: {
+    media: Media[];
     destination: string;
     deviceRemoved: boolean;
     onDestinationChange: (path: string) => void;
@@ -22,7 +23,7 @@
   } = $props();
 
   let dialog: HTMLDialogElement;
-  let items = $state<Item[]>(untrack(() => photos.map(photo => ({ ...photo, result: { status: "pending" } }))));
+  let items = $state<Item[]>(untrack(() => media.map(item => ({ ...item, result: { status: "pending" } }))));
   let folder = $state(untrack(() => destination));
   let choosing = $state(false);
   let running = $state(false);
@@ -37,6 +38,8 @@
   const cancelled = $derived(items.filter(item => item.result.status === "cancelled").length);
   const current = $derived(items.find(item => item.result.status === "exporting"));
   const remaining = $derived(items.length - exported);
+  const videos = $derived(items.filter(item => item.kind === "insv").length);
+  const noun = $derived(videos === 0 ? "photo" : videos === items.length ? "video" : "file");
 
   onMount(() => dialog.showModal());
 
@@ -69,7 +72,7 @@
   async function startExport() {
     if (deviceRemoved || running || choosing || !folder || !remaining) return;
     const pending = items.filter(item => item.result.status !== "exported");
-    for (const item of pending) item.result = { status: "pending" };
+    for (const item of pending) { item.result = { status: "pending" }; item.fraction = 0; }
     const request = ++run;
     running = true;
     started = false;
@@ -83,6 +86,8 @@
       if (update.type === "started") {
         started = true;
         item.result = { status: "exporting" };
+      } else if (update.type === "progress") {
+        item.fraction = Math.max(0, Math.min(1, update.fraction));
       } else {
         item.result = update.result;
       }
@@ -130,8 +135,8 @@
 <dialog bind:this={dialog} aria-labelledby="export-title" oncancel={dismiss}>
   <header>
     <div>
-      <h2 id="export-title">Export {items.length === 1 ? "photo" : `${items.length} photos`}</h2>
-      <p>Full-resolution 360° JPEG · Automatic horizon leveling</p>
+      <h2 id="export-title">Export {items.length === 1 ? noun : `${items.length} ${noun}s`}</h2>
+      <p>{videos === 0 ? "Full-resolution 360° JPEG · Automatic horizon leveling" : videos === items.length ? "Full-resolution 360° MP4 · Audio and initial horizon leveling" : "Full-resolution 360° JPEG and MP4"}</p>
     </div>
     <button class="close" aria-label="Close export" disabled={running || choosing} onclick={closeDialog}>×</button>
   </header>
@@ -139,21 +144,21 @@
   <section class="destination">
     <h3>Destination folder</h3>
     <div class="folder-picker">
-      <span class="folder-path" title={folder || undefined}>{folder || "Choose where to save your photos"}</span>
+      <span class="folder-path" title={folder || undefined}>{folder || "Choose where to save your exports"}</span>
       <button class="secondary" disabled={running || choosing || remaining === 0} onclick={chooseDestination}>{choosing ? "Choosing…" : folder ? "Change" : "Choose folder"}</button>
     </div>
-    <p>Existing files are preserved. Each photo keeps its capture metadata.</p>
+    <p>Existing files are preserved. Exports retain capture timestamps.</p>
   </section>
 
   {#if attempted}
     <section class="progress" aria-live="polite">
       <div class="progress-heading"><strong>{exported} of {items.length} exported</strong><span>{failed ? `${failed} failed` : ""}{failed && cancelled ? " · " : ""}{cancelled ? `${cancelled} cancelled` : ""}</span></div>
-      <progress max={items.length} value={exported + failed} aria-label="Photos processed"></progress>
-      {#if running}<p>{stopping ? "Cancelling export…" : current ? `Stitching ${current.name}…` : "Preparing export…"}</p>{/if}
+      <progress max={items.length} value={exported + failed + (current?.fraction ?? 0)} aria-label="Files processed"></progress>
+      {#if running}<p>{stopping ? "Cancelling export…" : current ? `Stitching ${current.name}…${current.kind === "insv" ? ` ${Math.round((current.fraction ?? 0) * 100)}%` : ""}` : "Preparing export…"}</p>{/if}
     </section>
   {/if}
 
-  <div class="photos" aria-label="Photos to export">
+  <div class="photos" aria-label="Files to export">
     {#each items as item (item.path)}
       <div class="photo-row">
         <div class="file-details">
@@ -163,7 +168,7 @@
           {:else if item.result.status === "failed"}
             <small class="failure">{item.result.error}</small>
           {:else}
-            <small>{item.name.replace(/\.insp$/i, ".jpg")}</small>
+            <small>{item.name.replace(/\.(insp|insv)$/i, item.kind === "insv" ? ".mp4" : ".jpg")}</small>
           {/if}
         </div>
         <span class={["status", item.result.status]}>
@@ -178,8 +183,8 @@
   </div>
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if deviceRemoved}<p class="error" role="alert">Export storage was disconnected or unmounted. Completed exports are kept. Reconnect the storage and select your photos again.</p>{/if}
-  {#if attempted && !running && remaining > 0 && !deviceRemoved}<p class="retry-note">You can change the destination and retry unfinished photos. Completed exports will be kept.</p>{/if}
+  {#if deviceRemoved}<p class="error" role="alert">Export storage was disconnected or unmounted. Completed exports are kept. Reconnect the storage and select your files again.</p>{/if}
+  {#if attempted && !running && remaining > 0 && !deviceRemoved}<p class="retry-note">You can change the destination and retry unfinished files. Completed exports will be kept.</p>{/if}
 
   <footer>
     {#if running}
@@ -187,7 +192,7 @@
     {:else}
       <button class="secondary" disabled={choosing} onclick={closeDialog}>{attempted ? "Close" : "Cancel"}</button>
       {#if remaining > 0}
-        <button class="primary" disabled={!folder || choosing || deviceRemoved} onclick={startExport}>{attempted ? `Retry ${remaining} ${remaining === 1 ? "photo" : "photos"}` : `Export ${remaining === 1 ? "photo" : `${remaining} photos`}`}</button>
+        <button class="primary" disabled={!folder || choosing || deviceRemoved} onclick={startExport}>{attempted ? `Retry ${remaining} ${noun}${remaining === 1 ? "" : "s"}` : `Export ${remaining === 1 ? noun : `${remaining} ${noun}s`}`}</button>
       {/if}
     {/if}
   </footer>

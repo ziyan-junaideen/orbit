@@ -11,6 +11,7 @@ use serde::Serialize;
 use tauri::{State, async_runtime::spawn_blocking, ipc::Channel};
 
 use crate::stitching::{Cancelled, StitchOptions, export_insp_cancellable};
+use crate::video::{VideoOptions, export_insv_cancellable};
 
 #[derive(Default)]
 pub struct ExportState(Mutex<Option<Arc<AtomicBool>>>);
@@ -34,23 +35,34 @@ pub enum ExportResult {
 pub enum ExportUpdate {
     Started { index: usize },
     Finished { index: usize, result: ExportResult },
+    Progress { index: usize, fraction: f64 },
 }
 
-fn export_photo(input: &Path, directory: &Path, cancelled: &AtomicBool) -> Result<ExportResult> {
-    ensure!(
-        input
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("insp")),
-        "Select an INSP photo to export"
-    );
-    let name = input.file_name().context("Missing INSP filename")?;
-    let output = directory.join(name).with_extension("jpg");
-    let (width, height) =
-        export_insp_cancellable(input, &output, StitchOptions::default(), cancelled)?;
+fn export_media(
+    input: &Path,
+    directory: &Path,
+    cancelled: &AtomicBool,
+    progress: impl FnMut(f64),
+) -> Result<ExportResult> {
+    let extension = input.extension().context("Missing media extension")?;
+    let name = input.file_name().context("Missing media filename")?;
+    let (output, dimensions) = if extension.eq_ignore_ascii_case("insp") {
+        let output = directory.join(name).with_extension("jpg");
+        let dimensions =
+            export_insp_cancellable(input, &output, StitchOptions::default(), cancelled)?;
+        (output, dimensions)
+    } else if extension.eq_ignore_ascii_case("insv") {
+        let output = directory.join(name).with_extension("mp4");
+        let dimensions =
+            export_insv_cancellable(input, &output, VideoOptions::default(), cancelled, progress)?;
+        (output, dimensions)
+    } else {
+        anyhow::bail!("Select an INSP photo or INSV video to export");
+    };
     Ok(ExportResult::Exported {
         output,
-        width,
-        height,
+        width: dimensions.0,
+        height: dimensions.1,
     })
 }
 
@@ -62,20 +74,22 @@ fn run_batch(
 ) -> Result<Vec<ExportResult>> {
     ensure!(
         !inputs.is_empty(),
-        "Select at least one INSP photo to export"
+        "Select at least one INSP photo or INSV video to export"
     );
     let destination = destination
         .canonicalize()
         .context("Could not open the destination folder")?;
     ensure!(destination.is_dir(), "Choose a destination folder");
     let mut results = Vec::with_capacity(inputs.len());
-    // Stitch one full-resolution panorama at a time to bound memory usage.
+    // Process one full-resolution photo or video at a time to bound memory usage.
     for (index, input) in inputs.into_iter().enumerate() {
         let result = if cancelled.load(Ordering::Relaxed) {
             ExportResult::Cancelled
         } else {
             update(ExportUpdate::Started { index });
-            match export_photo(&input, &destination, cancelled) {
+            match export_media(&input, &destination, cancelled, |fraction| {
+                update(ExportUpdate::Progress { index, fraction })
+            }) {
                 Ok(result) => result,
                 Err(error) if error.is::<Cancelled>() => ExportResult::Cancelled,
                 Err(error) => ExportResult::Failed {

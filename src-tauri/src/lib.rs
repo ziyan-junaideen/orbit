@@ -2,6 +2,7 @@ mod devices;
 mod export;
 mod library;
 pub mod stitching;
+pub mod video;
 
 use std::path::PathBuf;
 use tauri::async_runtime::spawn_blocking;
@@ -55,11 +56,45 @@ async fn panorama_preview(path: String) -> Result<library::Preview, String> {
         .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+async fn video_metadata(path: String) -> Result<video::VideoDetails, String> {
+    spawn_blocking(move || video::probe(PathBuf::from(path).as_path()))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("{error:#}"))
+}
+
+#[tauri::command]
+async fn video_thumbnail(path: String) -> Result<video::VideoThumbnail, String> {
+    spawn_blocking(move || video::thumbnail(PathBuf::from(path).as_path()))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("{error:#}"))
+}
+
+#[tauri::command]
+async fn open_video(
+    path: String,
+    state: tauri::State<'_, video::server::VideoState>,
+) -> Result<video::server::VideoPreview, String> {
+    let state = state.inner().clone();
+    spawn_blocking(move || state.open(PathBuf::from(path).as_path()))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("{error:#}"))
+}
+
+#[tauri::command]
+fn close_video(token: String, state: tauri::State<'_, video::server::VideoState>) {
+    state.close(&token);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(export::ExportState::default())
+        .manage(video::server::VideoState::default())
         .setup(|app| {
             devices::watch(app.handle().clone());
             Ok(())
@@ -72,6 +107,10 @@ pub fn run() {
             photo_metadata,
             photo_thumbnail,
             panorama_preview,
+            video_metadata,
+            video_thumbnail,
+            open_video,
+            close_video,
             export::export_batch,
             export::cancel_export
         ])
