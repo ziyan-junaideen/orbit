@@ -1,19 +1,20 @@
+# SPDX-License-Identifier: MPL-2.0
 # Local source snapshot. See scripts/build-arch.sh for archive creation.
 pkgname=orbit
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Browse, stitch and export 360° camera media'
 arch=(x86_64)
 url='https://github.com/ziyan-junaideen/orbit'
-license=('LicenseRef-All-Rights-Reserved')
+license=(MPL-2.0)
 depends=(cairo dbus ffmpeg gdk-pixbuf2 glib2 glibc gst-libav gst-plugins-good
          gtk3 libgcc libsoup3 libstdc++ 'opencv>=5.1' 'opencv<5.2' udisks2 webkit2gtk-4.1)
-makedepends=(cargo clang nodejs npm pkgconf)
+makedepends=(cargo clang nodejs npm pkgconf python)
 checkdepends=(appstream desktop-file-utils shared-mime-info)
 options=(!debug !lto)
-_commit=43a4c9fbb2219f66537e3a1bfe7f2c13ff761e26
+_commit=74f00fe4622fe5f4fea7f106ba9b74d27fa2902b
 source=("$pkgname-$pkgver.tar")
-sha256sums=('22fc76352bf3a066003f9fe40e421345c9b3055e9fb0104fad7554c503a87057')
+sha256sums=('415c007095ea416dd5f95a2985217e14e842bde0366324bd87191dcc017a548c')
 
 prepare() {
     cd "$pkgname-$pkgver"
@@ -25,6 +26,7 @@ build() {
     export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$HOME=/build --remap-path-prefix=$srcdir=/usr/src/orbit"
     cd "$pkgname-$pkgver"
     npm run tauri build -- --no-bundle -- --locked
+    python3 scripts/dependency-notices.py
 }
 
 check() {
@@ -42,4 +44,7 @@ package() {
     done
     scripts/install-linux-desktop.sh "$pkgdir"
     install -Dm644 README.md "$pkgdir/usr/share/doc/orbit/README.md"
+    local notices="$pkgdir/usr/share/licenses/orbit"
+    install -Dm644 -t "$notices" LICENSE THIRD_PARTY_NOTICES.md build/DEPENDENCIES.txt
+    printf "Orbit %s source and build instructions\n%s/tree/%s\n" "$pkgver" "$url" "$_commit" > "$notices/SOURCE.txt"
 }

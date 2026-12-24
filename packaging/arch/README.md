@@ -20,7 +20,7 @@ when packaging for a different system. The binary links to the .501 libraries.
 ## Testing
 
 ```sh
-scripts/check-arch-package.sh dist/arch/orbit-0.1.0-1-x86_64.pkg.tar.zst
+scripts/check-arch-package.sh dist/arch/orbit-0.1.0-2-x86_64.pkg.tar.zst
 ```
 
 The check uses fakeroot and a temporary Pacman root with a copy of the local
@@ -37,7 +37,7 @@ before release.
 With compatible repositories and dependencies available, run
 
 ```sh
-sudo pacman -U dist/arch/orbit-0.1.0-1-x86_64.pkg.tar.zst
+sudo pacman -U dist/arch/orbit-0.1.0-2-x86_64.pkg.tar.zst
 ```
 
 Open Orbit from the launcher or use Open With on camera files. Run
@@ -53,7 +53,6 @@ Open Orbit from the launcher or use Open With on camera files. Run
 3. Run `(cd packaging/arch && makepkg --printsrcinfo > .SRCINFO)` and repeat
    the build and tests.
 
-This is an unsigned local package. The licence field is a placeholder pending
-the owner's licensing decision. Before publishing, supply the chosen licence
-and required notices, replace the local archive with a public versioned
-source and checksum, and test a clean Arch build.
+The unsigned package includes the MPL 2.0 text, the source revision and
+third-party notices in `/usr/share/licenses/orbit/`. Distribute the matching
+source with the package or ensure that its source link is accessible.
