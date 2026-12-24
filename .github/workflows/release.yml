@@ -18,15 +18,19 @@ jobs:
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Validate versions and archive the checkout
+        id: source
         env:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
         run: |
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           args=()
           if [[ -n "$RELEASE_TAG" ]]; then args+=(--tag "$RELEASE_TAG"); fi
           python3 .github/scripts/prepare-release.py "$RUNNER_TEMP/source" "${args[@]}"
@@ -55,11 +59,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: orbit-arch
-      - name: Check the downloaded package
+      - name: Check the downloaded package and source
+        env:
+          REVISION: ${{ needs.package.outputs.revision }}
         run: |
           packages=(orbit-*-x86_64.pkg.tar.zst)
           [[ ${#packages[@]} == 1 && -s ${packages[0]} ]]
-          sha256sum "${packages[0]}" | cmp - SHA256SUMS
+          archive="${packages[0]%-x86_64.pkg.tar.zst}-source.tar.gz"
+          sha256sum "${packages[0]}" "$archive" | cmp - SHA256SUMS
+          gzip -dc "$archive" > source.tar
+          git get-tar-commit-id < source.tar > source-commit
+          test "$(cat source-commit)" = "$REVISION"
       - name: Create draft with release notes and checksums
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,4 +79,4 @@ jobs:
           flags=()
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$TAG" --draft --verify-tag --generate-notes \
-            --title "Orbit $TAG" "${flags[@]}" orbit-*-x86_64.pkg.tar.zst SHA256SUMS
+            --title "Orbit $TAG" "${flags[@]}" orbit-*-x86_64.pkg.tar.zst orbit-*-source.tar.gz SHA256SUMS

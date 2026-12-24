@@ -18,6 +18,8 @@ pkg=(orbit-*-x86_64.pkg.tar.zst)
 [[ ${#pkg[@]} == 1 && -f ${pkg[0]} ]]
 as_builder src/orbit-*/scripts/check-arch-package.sh "${pkg[0]}"
 install -m644 "${pkg[0]}" /output/
+source_name="${pkg[0]%-x86_64.pkg.tar.zst}-source.tar.gz"
+gzip -n -c /input/orbit-*.tar > "/output/$source_name"
 cd /output
-sha256sum "${pkg[0]}" > SHA256SUMS
+sha256sum "${pkg[0]}" "$source_name" > SHA256SUMS
 sha256sum --check SHA256SUMS

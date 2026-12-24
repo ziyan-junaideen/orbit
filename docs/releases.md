@@ -1,7 +1,7 @@
 # Releasing Orbit for Omarchy
 
 The [Arch release workflow](../.github/workflows/release.yml) builds an
-unsigned x86_64 package. A manual run produces a downloadable workflow
+unsigned x86_64 package and a matching source archive. A manual run produces a downloadable workflow
 artifact. Only a pushed version tag can create a draft GitHub Release.
 Publishing remains a manual decision.
 
@@ -40,7 +40,7 @@ version bounds before tagging. A mismatch with the Arch repositories stops
 the build so incompatible binaries are not uploaded.
 
 The draft job waits for both test jobs, downloads the package, verifies its
-SHA-256 checksum and attaches the package and SHA256SUMS with generated
+SHA-256 checksum and attaches the package, source archive and SHA256SUMS with generated
 release notes. Only this job receives repository write permission. If draft
 creation fails, check for an existing or partially uploaded draft before
 retrying. Do not move an already published tag.
