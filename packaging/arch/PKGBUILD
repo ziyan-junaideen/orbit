@@ -41,7 +41,7 @@ package() {
     cd "orbit-$pkgver"
     local binary
     install -Dm755 src-tauri/target/release/orbit "$pkgdir/usr/bin/orbit360"
-    for binary in orbit-stitch orbit-video; do
+    for binary in orbit-clock orbit-stitch orbit-video; do
         install -Dm755 "src-tauri/target/release/$binary" "$pkgdir/usr/bin/$binary"
     done
     scripts/install-linux-desktop.sh "$pkgdir"

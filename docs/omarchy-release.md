@@ -32,8 +32,8 @@ development environment. A clean installation remains a release requirement.
   still scans `/proc/self/mountinfo` for mounted media under `/media` and
   `/run/media`. No developer-specific absolute paths were found in the GUI
   or Rust runtime sources.
-- Install `orbit360`, `orbit-stitch` and `orbit-video` on PATH. Verify both CLI
-  tools independently of the desktop bundle.
+- Install `orbit360`, `orbit-clock`, `orbit-stitch` and `orbit-video` on PATH.
+  Verify the CLI tools independently of the desktop bundle.
 
 ## Desktop integration
 

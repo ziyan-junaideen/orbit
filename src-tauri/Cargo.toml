@@ -34,6 +34,7 @@ clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 roxmltree = "0.21"
 tiny_http = "0.12"
+time = { version = "0.3", features = ["formatting", "local-offset", "macros", "parsing"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

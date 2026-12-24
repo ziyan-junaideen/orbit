@@ -30,12 +30,13 @@ export LD_LIBRARY_PATH="$root/usr/lib"
 export GST_PLUGIN_PATH="$root/usr/lib/gstreamer-1.0" GST_REGISTRY="$work/registry"
 test ! -e "$root/usr/bin/orbit"
 grep -Fx "Exec=orbit360 %f" "$XDG_DATA_HOME/applications/orbit360.desktop"
-for bin in orbit360 orbit-stitch orbit-video; do
+for bin in orbit360 orbit-clock orbit-stitch orbit-video; do
     file="$root/usr/bin/$bin"
     test -x "$file"
     links=$(LC_ALL=C ldd "$file")
     if [[ $links == *"not found"* ]]; then echo "$links" >&2; exit 1; fi
 done
+"$root/usr/bin/orbit-clock" --version
 "$root/usr/bin/orbit-stitch" --version
 "$root/usr/bin/orbit-video" --version
 for size in 32 64 128 256 512; do

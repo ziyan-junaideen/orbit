@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+pub mod camera_clock;
 mod devices;
 mod export;
 mod library;

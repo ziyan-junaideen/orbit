@@ -51,11 +51,29 @@ Connect a camera in USB disk mode or insert a memory card. The start screen list
 
 Orbit shows the storage model reported by Linux and, when available, the camera model recorded in a sample INSP photo. A photo's model describes the camera that took it, so the same label can appear when you insert a memory card or connect a drive containing copied photos.
 
+USB disk mode exposes only the camera's media. To set its clock, see [Setting the camera clock](#setting-the-camera-clock).
+
 Open a camera or folder to list its media immediately. Orbit loads thumbnails near the visible rows, generating small horizon-level panoramas from the original ONE's embedded dual-fisheye JPEG previews whenever possible. Other photos use their embedded JPEG preview or a reduced image decoded on demand. INSV thumbnails use a calibrated projection of the first decoded video frame. A bounded in-memory thumbnail cache keeps scrolling responsive.
 
 Photo dimensions and the EXIF capture date as recorded by the camera are read from JPEG headers in the background. FFprobe supplies video dimensions, duration, frame rate and capture timestamps. Files without capture metadata show their filesystem modification date. Use the search field and the filter and sort buttons beside it to find photos by name, type, date or size. Select a folder in the path above the search field to go back to it. The grid button switches between a detailed list and larger thumbnails, and dragging the divider beside the library resizes it. Orbit remembers both. Date sorting starts with filesystem dates while indexing and switches to capture dates as soon as indexing is complete.
 
 The selection checkbox selects matching exportable INSP photos and INSV videos in the filtered list. Previously checked files remain selected across filters, with the number of hidden selections shown in the selection bar below the library. Use **Clear** to clear the entire selection.
+
+## Setting the camera clock
+
+An Insta360 ONE X returns to 1 January 2018 when its battery is removed or left empty. `orbit-clock` sets the camera's time and time zone from this computer over the camera's own Wi-Fi:
+
+1. Unplug the camera from USB and turn it on. Its network name and password are under **Settings → Wi-Fi → Wi-Fi password** on the camera ([Insta360 instructions](https://onlinemanual.insta360.com/onex/en-us/camera/wifi)).
+2. Connect this computer to that network. If Wi-Fi is your only connection, you will be offline until you switch back.
+3. Set the clock:
+
+```sh
+cargo run --release --manifest-path src-tauri/Cargo.toml --bin orbit-clock
+```
+
+Add `-- --check` to show the camera's time without changing it. The command reads the clock back afterwards and reports an error if the camera did not keep the new time. Files already recorded keep their old dates.
+
+This uses the undocumented connection made by Insta360's phone app. It has been tested on a ONE X with firmware 1.18.27.
 
 ## Interactive preview
 
