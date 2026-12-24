@@ -1,12 +1,30 @@
 # Orbit
 
-Orbit is a desktop workspace for 360° camera media on Linux. The goal is to browse, preview, stitch and export camera media locally, starting with the original Insta360 ONE INSP photos and INSV videos.
+Browse, preview, stitch and export 360° media on Linux. Orbit processes files locally and supports INSP photos and single-stream INSV videos from the original Insta360 ONE.
 
 ![Orbit browsing a synthetic camera library and previewing a dual-fisheye calibration target](docs/screenshot.png)
 
-## Current state
+## Install on Omarchy and Arch Linux
 
-The Rust/Tauri application can:
+[Download Orbit 0.1.0 for x86_64](https://github.com/ziyan-junaideen/orbit/releases/download/v0.1.0/orbit360-0.1.0-1-x86_64.pkg.tar.zst) or paste this block into a Bash terminal. It downloads the unsigned [GitHub release](https://github.com/ziyan-junaideen/orbit/releases/tag/v0.1.0), verifies its SHA-256 checksum and asks Pacman to install Orbit and its dependencies.
+
+```bash
+(
+  set -e
+  file=$(mktemp --suffix=.pkg.tar.zst)
+  trap 'unlink "$file"' EXIT
+  pkg=orbit360-0.1.0-1-x86_64.pkg.tar.zst
+  curl -fL "https://github.com/ziyan-junaideen/orbit/releases/download/v0.1.0/$pkg" -o "$file"
+  echo "1834a6c254b1853ddf28fc99bda5023ee6ca55d80edebc61681622515bb7c984  $file" | sha256sum --check -
+  sudo pacman -U --needed "$file"
+)
+```
+
+Press **Super + Space** on Omarchy and search for **Orbit**, or run `orbit360`. Connect your camera in USB disk mode or choose **Open folder**. The package also includes `orbit-stitch` and `orbit-video`.
+
+This build requires OpenCV 5.1. If Pacman reports an incompatible version, use the [source build instructions](#development). Check [GitHub Releases](https://github.com/ziyan-junaideen/orbit/releases) for updates. To uninstall, run `sudo pacman -R orbit360`. The packages named `orbit` and `orbit-bin` are unrelated.
+
+## Features
 
 - Detect USB cameras and removable storage automatically using UDisks2 and Linux mount information. Mount connected storage from the sidebar and open an attached camera's `DCIM` folder directly.
 - Browse local folders with lazily loaded photo and video thumbnails, dimensions, capture dates, video durations, filename search, media-type filters and name/date/size sorting.
@@ -16,13 +34,6 @@ The Rust/Tauri application can:
 - Play supported INSV clips interactively in 360° or as the original dual-fisheye video, with seeking and audio. Export full-resolution spherical MP4s with capture timestamps and progress.
 
 The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
-
-## Omarchy and Arch Linux
-
-See the [Arch packaging guide](packaging/arch/README.md) to build, test and
-install the local x86_64 package. It includes Orbit, both command-line tools
-and desktop integration for INSP and INSV files.
-See the [release guide](docs/releases.md) for GitHub Actions test builds and draft releases.
 
 ## Opening files on Linux
 
@@ -88,6 +99,8 @@ The engine reads the camera's legacy lens calibration, remaps both fisheye views
 Use `--width 1600` for a smaller panorama, `--no-flow` to compare projections without optical flow, `--no-level` to preserve the camera's captured tilt, or `--fov 202` to tune the effective lens field of view. The current lens model targets the original Insta360 ONE, with possible seam artifacts on nearby objects. Photos without a valid accelerometer reading retain their captured orientation, and camera motion at the moment of capture can reduce leveling accuracy.
 
 ## Development
+
+See the [Arch packaging guide](packaging/arch/README.md) for local packages and the [release guide](docs/releases.md) for GitHub Actions builds.
 
 For the [Omarchy release checklist](docs/omarchy-release.md), run `scripts/check-linux-media.sh` to verify FFmpeg and GStreamer support without a camera.
 
