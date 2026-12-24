@@ -2,7 +2,7 @@
 
 Browse, preview, stitch and export 360° media on Linux. Orbit processes files locally and supports INSP photos and single-stream INSV videos from the original Insta360 ONE.
 
-![Orbit browsing a synthetic camera library and previewing a dual-fisheye calibration target](docs/screenshot.png)
+![Orbit browsing a camera library of generated sample landscapes as a grid, with one open in the interactive 360° preview](docs/screenshot.png)
 
 ## Install on Omarchy and Arch Linux
 
