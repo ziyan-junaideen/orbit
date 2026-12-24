@@ -23,3 +23,14 @@ gzip -n -c /input/orbit-*.tar > "/output/$source_name"
 cd /output
 sha256sum "${pkg[0]}" "$source_name" > SHA256SUMS
 sha256sum --check SHA256SUMS
+
+# Rehearse the AUR recipe against the exact asset before the release goes live.
+cd /home/builder
+as_builder python3 src/orbit-*/scripts/prepare-aur.py "/output/${pkg[0]}" --output aur
+install -m644 "/output/${pkg[0]}" aur/
+(
+    cd aur
+    as_builder makepkg --noconfirm
+)
+as_builder src/orbit-*/scripts/check-arch-package.sh aur/orbit360-bin-*.pkg.tar.zst
+install -Dm644 -t /output/aur/orbit360-bin aur/PKGBUILD aur/.SRCINFO

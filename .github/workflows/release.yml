@@ -47,6 +47,7 @@ jobs:
           name: orbit-arch
           path: ${{ runner.temp }}/output/
           if-no-files-found: error
+          include-hidden-files: true
           overwrite: true
 
   draft:

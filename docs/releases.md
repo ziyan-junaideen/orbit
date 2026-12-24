@@ -52,3 +52,10 @@ instructions and known limitations. Verify the exact draft assets on Omarchy.
 Verify that the source archive for the tag is accessible to everyone who
 receives the binaries. Check the packaged MPL 2.0 licence, source link and
 third-party notices. The workflow does not sign packages or submit to the AUR.
+
+## AUR handoff
+
+The workflow also builds and tests `orbit360-bin` from the native package.
+Find the candidate PKGBUILD and .SRCINFO in the Actions artifact under
+`aur/orbit360-bin/`. Follow the [submission checklist](../packaging/aur/README.md)
+after publishing the matching GitHub Release.

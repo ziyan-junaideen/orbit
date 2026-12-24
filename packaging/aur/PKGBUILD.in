@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MPL-2.0
+# Maintainer: Ziyan Junaideen (https://github.com/ziyan-junaideen)
+pkgname=orbit360-bin
+pkgver=@VERSION@
+pkgrel=@RELEASE@
+pkgdesc='Browse, stitch and export 360° camera media (prebuilt)'
+arch=('x86_64')
+url='https://github.com/ziyan-junaideen/orbit'
+license=('MPL-2.0')
+depends=(@DEPENDS@)
+provides=("orbit360=$pkgver")
+conflicts=('orbit360')
+options=('!strip' '!debug')
+_asset="orbit360-$pkgver-@RELEASE@-$CARCH.pkg.tar.zst"
+source=("$url/releases/download/@TAG@/$_asset")
+noextract=("$_asset")
+sha256sums=('@SHA256@')
+
+package() {
+    bsdtar -xf "$srcdir/$_asset" -C "$pkgdir" usr
+}
