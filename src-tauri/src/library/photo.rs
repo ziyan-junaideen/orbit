@@ -92,6 +92,18 @@ impl JpegHeader {
             })
     }
 
+    pub fn is_insta360(&self) -> bool {
+        self.exif
+            .as_ref()
+            .and_then(|exif| exif.get_field(Tag::Model, In::PRIMARY))
+            .is_some_and(|field| match &field.value {
+                Value::Ascii(values) => values
+                    .first()
+                    .is_some_and(|model| model.starts_with(b"Insta360")),
+                _ => false,
+            })
+    }
+
     pub fn embedded_thumbnail(&self) -> Option<DynamicImage> {
         let exif = self.exif.as_ref()?;
         let offset = exif

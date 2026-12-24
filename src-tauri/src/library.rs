@@ -10,6 +10,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{DynamicImage, ImageDecoder, ImageReader, codecs::jpeg::JpegEncoder};
 use serde::Serialize;
 
+use crate::capture_time;
 use crate::stitching::{StitchOptions, stitch_embedded_thumbnail, stitch_insp};
 use photo::JpegHeader;
 
@@ -34,11 +35,20 @@ pub struct PhotoDetails {
     capture_date: Option<String>,
 }
 
-impl From<&JpegHeader> for PhotoDetails {
-    fn from(header: &JpegHeader) -> Self {
+impl PhotoDetails {
+    fn new(path: &Path, header: &JpegHeader) -> Self {
+        let capture_date = header.capture_date().map(|stored| {
+            if !header.is_insta360() {
+                return stored;
+            }
+            capture_time::local(path, stored, |first| {
+                let mut reader = BufReader::new(File::open(first).ok()?);
+                JpegHeader::read(&mut reader).ok()?.capture_date()
+            })
+        });
         Self {
             dimensions: header.dimensions,
-            capture_date: header.capture_date(),
+            capture_date,
         }
     }
 }
@@ -271,7 +281,7 @@ pub fn photo_metadata(path: PathBuf) -> Result<PhotoDetails, String> {
     }
     let mut reader = BufReader::new(File::open(&path).map_err(|error| error.to_string())?);
     let header = JpegHeader::read(&mut reader).map_err(|error| format!("{error:#}"))?;
-    Ok(PhotoDetails::from(&header))
+    Ok(PhotoDetails::new(&path, &header))
 }
 
 #[cfg(target_os = "linux")]
@@ -339,12 +349,12 @@ pub fn photo_thumbnail(path: PathBuf) -> Result<Thumbnail, String> {
         {
             return encode_thumbnail(
                 &DynamicImage::ImageRgb8(panorama),
-                PhotoDetails::from(header),
+                PhotoDetails::new(&path, header),
             );
         }
         return encode_thumbnail(
             &thumbnail.thumbnail(THUMBNAIL_WIDTH, THUMBNAIL_WIDTH),
-            PhotoDetails::from(header),
+            PhotoDetails::new(&path, header),
         );
     }
     // Ordinary JPEGs and older files may lack an embedded preview. Decode
@@ -362,13 +372,13 @@ pub fn photo_thumbnail(path: PathBuf) -> Result<Thumbnail, String> {
     {
         return encode_thumbnail(
             &DynamicImage::ImageRgb8(panorama),
-            PhotoDetails::from(header),
+            PhotoDetails::new(&path, header),
         );
     }
     let decoder = photo_decoder(&path)?;
     let details = header
         .as_ref()
-        .map(PhotoDetails::from)
+        .map(|header| PhotoDetails::new(&path, header))
         .unwrap_or(PhotoDetails {
             dimensions: decoder.dimensions(),
             capture_date: None,

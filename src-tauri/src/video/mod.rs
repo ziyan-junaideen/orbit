@@ -18,6 +18,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{RgbImage, codecs::jpeg::JpegEncoder};
 use serde::{Deserialize, Serialize};
 
+use crate::capture_time;
 use crate::stitching::{VideoGeometry, VideoProjector, check_cancelled};
 
 #[derive(Clone, Debug, Serialize)]
@@ -76,8 +77,7 @@ fn rate_value(rate: &str) -> Option<f64> {
     (rate.is_finite() && (0.1..=240.0).contains(&rate)).then_some(rate)
 }
 
-pub fn probe(path: &Path) -> Result<VideoDetails> {
-    check_insv(path)?;
+fn read_metadata(path: &Path) -> Result<Probe> {
     let output = Command::new("ffprobe")
         .args(["-v", "error", "-select_streams", "v", "-show_entries",
             "stream=width,height,avg_frame_rate,r_frame_rate,duration:stream_tags=creation_time:format=duration:format_tags=creation_time",
@@ -90,7 +90,21 @@ pub fn probe(path: &Path) -> Result<VideoDetails> {
         "Could not read INSV video: {}",
         String::from_utf8_lossy(&output.stderr).trim()
     );
-    let data: Probe = serde_json::from_slice(&output.stdout).context("Invalid video metadata")?;
+    serde_json::from_slice(&output.stdout).context("Invalid video metadata")
+}
+
+fn creation_time(data: &Probe) -> Option<String> {
+    data.streams
+        .first()
+        .and_then(|stream| stream.tags.creation_time.as_ref())
+        .or(data.format.tags.creation_time.as_ref())
+        .and_then(|time| time.get(..19))
+        .map(|time| time.replace('T', " "))
+}
+
+pub fn probe(path: &Path) -> Result<VideoDetails> {
+    check_insv(path)?;
+    let data = read_metadata(path)?;
     ensure!(
         data.streams.len() == 1,
         "Orbit currently supports single-stream INSV videos"
@@ -111,13 +125,11 @@ pub fn probe(path: &Path) -> Result<VideoDetails> {
         .into_iter()
         .find_map(|rate| rate_value(rate).map(|value| (rate.clone(), value)))
         .context("Unsupported video frame rate")?;
-    let capture_date = stream
-        .tags
-        .creation_time
-        .as_ref()
-        .or(data.format.tags.creation_time.as_ref())
-        .and_then(|time| time.get(..19))
-        .map(|time| time.replace('T', " "));
+    let capture_date = creation_time(&data).map(|stored| {
+        capture_time::local(path, stored, |first| {
+            creation_time(&read_metadata(first).ok()?)
+        })
+    });
     Ok(VideoDetails {
         dimensions: (stream.width, stream.height),
         capture_date,
