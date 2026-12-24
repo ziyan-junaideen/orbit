@@ -61,6 +61,8 @@ The selection checkbox selects matching exportable INSP photos and INSV videos i
 
 ## Setting the camera clock
 
+Available from Orbit 0.3.0.
+
 An Insta360 ONE X returns to 1 January 2018 when its battery is removed or left empty. Orbit can set the time and time zone from this computer over the camera's own Wi-Fi.
 
 Unplug the camera from USB, turn it on and choose **Set camera clock…** on the start screen or in the source menu. Orbit joins the camera's Wi-Fi through NetworkManager, sets the clock and reconnects to your previous network, which takes about 15 seconds. It asks for the camera's Wi-Fi password if this computer has not saved it, and does not store it. You are offline meanwhile if Wi-Fi is your only connection.
