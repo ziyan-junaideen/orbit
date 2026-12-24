@@ -8,12 +8,15 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { open } from "@tauri-apps/plugin-dialog";
+  import Breadcrumbs from "./Breadcrumbs.svelte";
   import ExportDialog from "./ExportDialog.svelte";
+  import SourceMenu from "./SourceMenu.svelte";
+  import StartScreen from "./StartScreen.svelte";
+  import { withinMount, type Source } from "./sources";
   import { formatDuration, type VideoDetails } from "./video";
 
   let about: HTMLDialogElement;
 
-  type Source = { id: string; name: string; mountPath: string | null; browsePath: string | null; devicePath: string | null };
   type MediaDetails = { dimensions: [number, number]; captureDate: string | null; duration?: number; frameRate?: number };
   type Entry = { name: string; path: string; kind: "folder" | "insp" | "insv" | "jpeg"; size: number; modifiedAt: number | null } & Partial<MediaDetails>;
   type Thumbnail = { url: string; details: MediaDetails };
@@ -26,6 +29,11 @@
   type SortMode = "name-asc" | "name-desc" | "date-desc" | "date-asc" | "size-desc" | "size-asc";
 
   let sources = $state<Source[]>([]);
+  let sourcesLoaded = false;
+  // Devices connected while browsing, offered in a notice until opened or dismissed.
+  const announcedSources = new SvelteSet<string>();
+  let disconnected = $state<Source | null>(null);
+  let launching = $state(true);
   let folder = $state<Folder | null>(null);
   let selected = $state<Entry | null>(null);
   const checkedPaths = new SvelteSet<string>();
@@ -38,7 +46,6 @@
   const thumbnailCacheLimit = 256;
   let thumbnailObserver: IntersectionObserver | null = null;
   let processingLibrary = false;
-  let itemsElement: HTMLDivElement;
   let search = $state("");
   let mediaFilter = $state<MediaFilter>("all");
   let sortMode = $state<SortMode>("name-asc");
@@ -50,6 +57,8 @@
   let panorama = $state<Preview | null>(null);
   let viewMode = $state<ViewMode>("original");
   let expanded = $state(false);
+  let infoOpen = $state(false);
+  let itemsElement = $state<HTMLElement>();
   let sourceError = $state("");
   let mountError = $state("");
   let mountingDevice = $state<string | null>(null);
@@ -60,11 +69,17 @@
   let panoramaError = $state("");
   let loadingFolder = $state(false);
   let folderRequest = 0;
-  let pendingFolderPath: string | null = null;
+  let pendingFolderPath = $state<string | null>(null);
   let previewRequest = 0;
   let pendingPreview: PreviewJob | null = null;
   let processingPreview = false;
 
+  const browsing = $derived(!!folder || loadingFolder);
+  const currentPath = $derived(pendingFolderPath ?? folder?.path ?? null);
+  const activeMount = $derived(sources.find(source => withinMount(currentPath, source.mountPath))?.mountPath ?? null);
+  const newSource = $derived(sources.find(source => announcedSources.has(source.id)));
+  const startMessage = $derived(folderError || (disconnected && !sources.some(source => source.mountPath === disconnected?.mountPath)
+    ? `${disconnected.name} was disconnected or unmounted. Reconnect it to browse its media.` : ""));
   const previewKind = $derived<PreviewKind>(selected?.kind === "insp" && viewMode !== "original" ? "panorama" : "original");
   const preview = $derived(previewKind === "panorama" ? panorama : original);
   const previewError = $derived(previewKind === "panorama" ? panoramaError : originalError);
@@ -87,10 +102,26 @@
   const shownConvertibleEntries = $derived(shownEntries.filter(entry => entry.kind === "insp" || entry.kind === "insv"));
   const checkedEntries = $derived(convertibleEntries.filter(entry => checkedPaths.has(entry.path)));
   const checkedShownCount = $derived(shownConvertibleEntries.filter(entry => checkedPaths.has(entry.path)).length);
-  const exportable = $derived(checkedEntries.length ? checkedEntries : (selected?.kind === "insp" || selected?.kind === "insv") ? [selected] : []);
 
-  function withinMount(path: string | null | undefined, mount: string | null) {
-    return !!path && !!mount && (path === mount || path.startsWith(mount + "/"));
+  function startExport(entries: Entry[]) {
+    exportDeviceRemoved = false;
+    exportEntries = [...entries];
+  }
+
+  function announceSources(next: Source[]) {
+    const added = next.filter(source => !sources.some(item => item.id === source.id));
+    const gone = sources.filter(source => !next.some(item => item.id === source.id));
+    // Mounting or ejecting replaces a device's ID without connecting anything
+    // new. Only announce additional devices, and follow an announced one as
+    // the desktop mounts it.
+    const connected = added.length > gone.length || gone.some(source => announcedSources.has(source.id));
+    for (const source of gone) announcedSources.delete(source.id);
+    if (sourcesLoaded && browsing && connected) {
+      // Browsing can start before this refresh reports the mount it just made.
+      const path = pendingFolderPath ?? folder?.path;
+      for (const source of added) if (!withinMount(path, source.mountPath)) announcedSources.add(source.id);
+    }
+    sourcesLoaded = true;
   }
 
   async function refreshSources() {
@@ -104,6 +135,7 @@
           const next = await invoke<Source[]>("mounted_sources");
           const ids = new Set(next.map(source => source.id));
           const removed = sources.filter(source => source.mountPath && !ids.has(source.id));
+          announceSources(next);
           sources = next;
           sourceError = "";
           const active = removed.find(source => withinMount(pendingFolderPath ?? folder?.path, source.mountPath));
@@ -112,7 +144,9 @@
             pendingFolderPath = null;
             loadingFolder = false;
             clearLibrary();
-            folderError = `${active.name} was disconnected or unmounted. Reconnect it to browse its media.`;
+            folderError = "";
+            disconnected = active;
+            announcedSources.clear();
           }
           if (exportEntries && removed.some(source =>
             exportEntries?.some(entry => withinMount(entry.path, source.mountPath)) ||
@@ -167,6 +201,9 @@
     }
     clearLibrary();
     folderError = "";
+    mountError = "";
+    disconnected = null;
+    for (const source of sources) if (withinMount(path, source.mountPath)) announcedSources.delete(source.id);
     loadingFolder = true;
     try {
       const result = await invoke<Folder>("list_folder", { path });
@@ -215,6 +252,39 @@
     requestPreview(entry.kind === "insp" ? "panorama" : "original");
   }
 
+  // Step through the library from the focused row, or from the previewed file
+  // when the library is hidden behind an expanded preview.
+  function moveSelection(step: number) {
+    const focused = document.activeElement?.closest<HTMLElement>(".file-row")?.dataset.path;
+    const from = shownEntries.findIndex(entry => entry.path === (focused ?? selected?.path));
+    const index = from < 0 ? (step > 0 ? 0 : shownEntries.length - 1) : from + step;
+    const entry = shownEntries[index];
+    if (!entry || (expanded && entry.kind === "folder")) return;
+    const row = itemsElement?.querySelectorAll<HTMLElement>(".file")[index];
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+    if (entry.kind !== "folder" && entry.path !== selected?.path) select(entry);
+  }
+
+  function keydown(event: KeyboardEvent) {
+    if (about.open || exportEntries) return;
+    if (event.key === "Escape" && expanded) expanded = false;
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (!step || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    // Leave the arrow keys to the 360° viewer, menus and form controls.
+    const target = event.target as HTMLElement;
+    if (target !== document.body && !itemsElement?.contains(target)) return;
+    if (!shownEntries.length || loadingFolder) return;
+    event.preventDefault();
+    moveSelection(step);
+  }
+
+  // Camera filenames differ at the end, so shorten them in the middle.
+  function splitName(name: string): [string, string] {
+    const characters = [...name];
+    return [characters.slice(0, -12).join(""), characters.slice(-12).join("")];
+  }
+
   function toggleChecked(path: string, checked: boolean) {
     if (checked) checkedPaths.add(path);
     else checkedPaths.delete(path);
@@ -260,6 +330,28 @@
 
   function dimensionsLabel(entry: Entry) {
     return entry.dimensions ? `${entry.dimensions[0]} × ${entry.dimensions[1]}` : "";
+  }
+
+  // The library list only exists while browsing, so its observer follows it.
+  // Rows attach before the list does and are picked up here.
+  function watchItems(root: HTMLElement) {
+    itemsElement = root;
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const path = thumbnailNodes.get(entry.target as HTMLElement);
+        if (!path) continue;
+        if (entry.isIntersecting) visibleThumbnails.add(path);
+        else visibleThumbnails.delete(path);
+      }
+      void processLibraryMedia();
+    }, { root, rootMargin: "200px 0px" });
+    thumbnailObserver = observer;
+    for (const node of thumbnailNodes.keys()) observer.observe(node);
+    return () => {
+      observer.disconnect();
+      if (thumbnailObserver === observer) thumbnailObserver = null;
+      if (itemsElement === root) itemsElement = undefined;
+    };
   }
 
   function watchThumbnail(node: HTMLElement, path: string) {
@@ -375,16 +467,6 @@
   }
 
   onMount(() => {
-    thumbnailObserver = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        const path = thumbnailNodes.get(entry.target as HTMLElement);
-        if (!path) continue;
-        if (entry.isIntersecting) visibleThumbnails.add(path);
-        else visibleThumbnails.delete(path);
-      }
-      void processLibraryMedia();
-    }, { root: itemsElement, rootMargin: "200px 0px" });
-    for (const node of thumbnailNodes.keys()) thumbnailObserver.observe(node);
     let disposed = false;
     let unlisten: (() => void) | undefined;
     let fallback: ReturnType<typeof setInterval> | undefined;
@@ -394,7 +476,8 @@
       })
       .catch(error => {
         if (!disposed && folderRequest === 0) folderError = String(error);
-      });
+      })
+      .finally(() => launching = false);
     // Register before reading the initial device list to avoid missing a
     // connection or unmount between the first query and subscription.
     void listen("devices-changed", refreshSources).then(stop => {
@@ -410,7 +493,6 @@
       disposed = true;
       unlisten?.();
       if (fallback) clearInterval(fallback);
-      thumbnailObserver?.disconnect();
       window.removeEventListener("focus", refreshSources);
     };
   });
@@ -419,9 +501,7 @@
 <svelte:head>
   <title>Orbit — 360° media</title>
 </svelte:head>
-<svelte:window onkeydown={(event) => {
-  if (event.key === "Escape" && !about.open && expanded && !exportEntries) expanded = false;
-}} />
+<svelte:window onkeydown={keydown} />
 
 <dialog bind:this={about} aria-labelledby="about-title">
   <h2 id="about-title">Orbit {version}</h2>
@@ -443,177 +523,192 @@
     <button class="brand" aria-label="About Orbit" title="About Orbit" onclick={() => about.showModal()}>
       <img src="/favicon.png" alt="" /> <span>Orbit</span>
     </button>
-    <span class="subtitle">360° media workspace</span>
-    <button class="secondary" onclick={chooseFolder}>Open folder</button>
-    <button class="primary" disabled={!exportable.length || loadingFolder} onclick={() => { exportDeviceRemoved = false; exportEntries = [...exportable]; }}>{checkedEntries.length ? `Export ${checkedEntries.length} selected` : exportable.length ? selected?.kind === "insv" ? "Export video" : "Export photo" : "Export"}</button>
+    {#if browsing}
+      <SourceMenu {sources} path={currentPath} mounting={mountingDevice} {sourceError} onOpen={openSource} onChooseFolder={chooseFolder} onRetry={refreshSources} />
+    {:else}
+      <span class="subtitle">360° media workspace</span>
+    {/if}
   </header>
 
-  <div class={["workspace", { expanded }]}>
-    <aside class="sidebar">
-      <div class="section-heading"><h2>Devices</h2><button class="text-button" onclick={refreshSources} title="Refresh mounted devices">Refresh</button></div>
-      {#if sourceError}
-        <p class="error" role="alert">{sourceError}</p>
-      {/if}
-      {#if mountError}<p class="error" role="alert">{mountError}</p>{/if}
-      {#if sources.length === 0}
-        <p class="muted source-empty">Connect a camera or memory card to browse it here.</p>
-      {:else}
-        {#each sources as source (source.id)}
-          <button class={["source", { active: withinMount(folder?.path, source.mountPath) }]} disabled={!source.browsePath && !!mountingDevice} onclick={() => openSource(source)}>
-            <span class="device-symbol" aria-hidden="true">▣</span>
-            <span class="source-label"><strong>{source.name}</strong><small title={source.mountPath ?? undefined}>{source.mountPath ?? (mountingDevice === source.id ? "Mounting…" : "Click to mount")}</small></span>
-          </button>
-        {/each}
-      {/if}
-      <div class="sidebar-footer"><span class="status-dot"></span> Local library</div>
-    </aside>
-
-    <section class="browser" aria-label="Media browser">
-      <div class="browser-header">
-        <h2>Library</h2>
-        {#if folder}
-          <p class="path" title={folder.path}>{folder.path}</p>
-          <div class="browser-actions">
-            <button class="text-button" disabled={!folder.parent || loadingFolder} onclick={() => folder?.parent && browse(folder.parent)}>↑ Parent folder</button>
-            <button class="text-button" disabled={loadingFolder} onclick={() => folder && browse(folder.path)}>Refresh</button>
+  {#if browsing}
+    {#if mountError}
+      <div class="notice-bar failed" role="alert">
+        <span>{mountError}</span>
+        <button class="text-button" onclick={() => mountError = ""}>Dismiss</button>
+      </div>
+    {:else if newSource}
+      <div class="notice-bar" role="status">
+        <span><strong>{newSource.name}</strong> connected</span>
+        <button class="text-button" disabled={!!mountingDevice} onclick={() => openSource(newSource)}>{mountingDevice === newSource.id ? "Mounting…" : "Open"}</button>
+        <button class="text-button" onclick={() => announcedSources.delete(newSource.id)}>Dismiss</button>
+      </div>
+    {/if}
+    <div class={["workspace", { expanded }]}>
+      <section class="browser" aria-label="Media browser">
+        <div class="browser-header">
+          <div class="location">
+            {#if currentPath}<Breadcrumbs path={currentPath} root={activeMount} onBrowse={browse} />{/if}
+            <button class="icon-button" aria-label="Refresh folder" title="Refresh folder" disabled={loadingFolder} onclick={() => currentPath && browse(currentPath)}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2v3h-3" /></svg>
+            </button>
           </div>
           <div class="library-controls">
             <input class="search" type="search" aria-label="Search library" placeholder="Search filenames" bind:value={search} disabled={loadingFolder} />
-            <div class="filters">
-              <select aria-label="Media type" bind:value={mediaFilter} disabled={loadingFolder}>
+            <span class={["icon-select", { changed: mediaFilter !== "all" }]}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M4.5 8h7M7 12h2" /></svg>
+              <select aria-label="Media type" title="Filter by media type" bind:value={mediaFilter} disabled={loadingFolder}>
                 <option value="all">All media</option><option value="insp">INSP photos</option><option value="jpeg">JPEG photos</option><option value="insv">INSV videos</option>
               </select>
-              <select aria-label="Sort library" bind:value={sortMode} disabled={loadingFolder}>
+            </span>
+            <span class={["icon-select", { changed: sortMode !== "name-asc" }]}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 13V3M2.5 5.5 5 3l2.5 2.5M11 3v10M8.5 10.5 11 13l2.5-2.5" /></svg>
+              <select aria-label="Sort library" title="Sort library" bind:value={sortMode} disabled={loadingFolder}>
                 <option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option><option value="date-desc">Newest first</option><option value="date-asc">Oldest first</option><option value="size-desc">Largest first</option><option value="size-asc">Smallest first</option>
               </select>
-            </div>
+            </span>
           </div>
-          {#if shownConvertibleEntries.length || checkedEntries.length}
-            <div class="selection-actions">
-              {#if shownConvertibleEntries.length}
-                <label class="select-all"><input type="checkbox" checked={checkedShownCount === shownConvertibleEntries.length} indeterminate={checkedShownCount > 0 && checkedShownCount < shownConvertibleEntries.length} disabled={loadingFolder} onchange={event => selectAll(event.currentTarget.checked)} /> {shownConvertibleEntries.some(entry => entry.kind === "insv") ? (filtered ? "Select shown INSP/INSV files" : "Select all INSP/INSV files") : (filtered ? "Select shown INSP photos" : "Select all INSP photos")}</label>
-              {/if}
-              {#if checkedEntries.length}<button class="text-button" onclick={() => checkedPaths.clear()}>Clear</button>{/if}
-            </div>
-          {/if}
+          <div class="library-status">
+            {#if shownConvertibleEntries.length}
+              <label class="select-all" title="Select INSP photos and INSV videos for export"><input type="checkbox" checked={checkedShownCount === shownConvertibleEntries.length} indeterminate={checkedShownCount > 0 && checkedShownCount < shownConvertibleEntries.length} onchange={event => selectAll(event.currentTarget.checked)} /> {filtered ? "Select shown" : "Select all"}</label>
+            {/if}
+            {#if folder}
+              <span class="count">{#if !metadataComplete}<span class="index-status" title="Reading media details">Reading {metadataCount}/{mediaEntries.length} · </span>{/if}{filtered ? `${shownEntries.length} of ${folder.entries.length}` : folder.entries.length} {folder.entries.length === 1 ? "item" : "items"}</span>
+            {/if}
+          </div>
+        </div>
+        {#if folderError}
+          <p class="error" role="alert">{folderError}</p>
         {/if}
-      </div>
-      {#if folderError}
-        <p class="error" role="alert">{folderError}</p>
-      {/if}
-      <div class="items" bind:this={itemsElement} aria-busy={loadingFolder}>
-        {#if loadingFolder}
-          <p class="muted padded">Reading folder…</p>
-        {:else if !folder}
-          <p class="muted padded">Open a folder or select a mounted device.</p>
-        {:else if folder.entries.length === 0}
-          <p class="muted padded">No supported media in this folder.</p>
-        {:else if shownEntries.length === 0}
-          <div class="padded"><p class="muted">No matching media.</p><button class="text-button" onclick={() => { search = ""; mediaFilter = "all"; }}>Clear filters</button></div>
-        {:else}
-          {#each shownEntries as entry (entry.path)}
-            <div class="file-row">
-              {#if entry.kind === "insp" || entry.kind === "insv"}
-                <input class="file-check" type="checkbox" checked={checkedPaths.has(entry.path)} aria-label={`Select ${entry.name} for export`} onchange={event => toggleChecked(entry.path, event.currentTarget.checked)} />
-              {:else if convertibleEntries.length}<span class="selection-spacer" aria-hidden="true"></span>{/if}
-              <button class={["file", { active: selected?.path === entry.path }]} onclick={() => select(entry)}>
-                {#if entry.kind !== "folder"}
-                  <span class="file-thumbnail" {@attach node => watchThumbnail(node, entry.path)} aria-hidden="true">
-                    {#if thumbnails.get(entry.path)}<img src={thumbnails.get(entry.path) ?? ""} alt="" />{:else}<span class="file-icon">{entry.kind === "jpeg" ? "JPG" : entry.kind.toUpperCase()}</span>{/if}
-                  </span>
-                {:else}
-                  <span class={["file-icon", "file-thumbnail", { directory: entry.kind === "folder" }]} aria-hidden="true">DIR</span>
-                {/if}
-                <span class="file-label">
-                  <strong title={entry.name}>{entry.name}</strong>
-                  {#if entry.kind === "folder"}<small>Folder</small>{:else}
-                    <small title={`${entry.kind.toUpperCase()} · ${dimensionsLabel(entry) ? `${dimensionsLabel(entry)} px · ` : ""}${sizeLabel(entry.size)}`}>{dimensionsLabel(entry) ? `${dimensionsLabel(entry)} · ` : ""}{sizeLabel(entry.size)}{entry.duration != null ? ` · ${formatDuration(entry.duration)}` : ""}</small>
-                    {#if dateLabel(entry)}<small title={dateLabel(entry, true)}>{dateLabel(entry)}</small>{/if}
+        <div class="items" {@attach watchItems} aria-busy={loadingFolder}>
+          {#if loadingFolder}
+            <p class="muted padded">Reading folder…</p>
+          {:else if !folder?.entries.length}
+            <p class="muted padded">No supported media in this folder.</p>
+          {:else if shownEntries.length === 0}
+            <div class="padded"><p class="muted">No matching media.</p><button class="text-button" onclick={() => { search = ""; mediaFilter = "all"; }}>Clear filters</button></div>
+          {:else}
+            {#each shownEntries as entry (entry.path)}
+              <div class="file-row" data-path={entry.path}>
+                {#if entry.kind === "insp" || entry.kind === "insv"}
+                  <input class="file-check" type="checkbox" checked={checkedPaths.has(entry.path)} aria-label={`Select ${entry.name} for export`} onchange={event => toggleChecked(entry.path, event.currentTarget.checked)} />
+                {:else if convertibleEntries.length}<span class="selection-spacer" aria-hidden="true"></span>{/if}
+                <button class={["file", { active: selected?.path === entry.path }]} onclick={() => select(entry)}>
+                  {#if entry.kind !== "folder"}
+                    <span class="file-thumbnail" {@attach node => watchThumbnail(node, entry.path)} aria-hidden="true">
+                      {#if thumbnails.get(entry.path)}<img src={thumbnails.get(entry.path) ?? ""} alt="" />{:else}<span class="file-icon">{entry.kind === "jpeg" ? "JPG" : entry.kind.toUpperCase()}</span>{/if}
+                    </span>
+                  {:else}
+                    <span class={["file-icon", "file-thumbnail", { directory: entry.kind === "folder" }]} aria-hidden="true">DIR</span>
                   {/if}
-                </span>
-              </button>
-            </div>
-          {/each}
-        {/if}
-      </div>
-      <footer class="browser-footer">
-        {#if folder}
-          <span>{filtered ? `${shownEntries.length} of ${folder.entries.length}` : folder.entries.length} items</span>
-          {#if checkedEntries.length}<span>{checkedEntries.length} selected{checkedEntries.length > checkedShownCount ? ` (${checkedEntries.length - checkedShownCount} hidden)` : ""}</span>{/if}
-          {#if !metadataComplete && !loadingFolder}<span class="index-status">Reading media details… {metadataCount}/{mediaEntries.length}</span>{/if}
-        {:else}No folder selected{/if}
-      </footer>
-    </section>
-
-    <main class="viewer" aria-label="Photo preview">
-      <div class="viewer-header">
-        <h2>Preview</h2>
-        <div class="viewer-actions">
-          {#if hasPanorama}
-            <div class="view-modes" role="group" aria-label="Preview mode">
-              <button class={{ active: viewMode === "sphere" }} aria-pressed={viewMode === "sphere"} onclick={() => changeView("sphere")}>360°</button>
-              <button class={{ active: viewMode === "flat" }} aria-pressed={viewMode === "flat"} onclick={() => changeView("flat")}>Flat</button>
-              {#if selected?.kind === "insp"}
-                <button class={{ active: viewMode === "original" }} aria-pressed={viewMode === "original"} onclick={() => changeView("original")}>Original</button>
-              {/if}
-            </div>
-          {:else if selected}
-            <span class="kind">{selected.kind.toUpperCase()}</span>
-          {/if}
-          {#if selected || expanded}
-            <button class="text-button expand" aria-pressed={expanded} title={expanded ? "Restore library (Esc)" : "Expand preview"} onclick={() => expanded = !expanded}>{expanded ? "Library" : "Expand"}</button>
+                  <span class="file-label">
+                    <strong class="file-name" title={entry.name}><span>{splitName(entry.name)[0]}</span><span>{splitName(entry.name)[1]}</span></strong>
+                    {#if entry.kind === "folder"}<small>Folder</small>{:else}
+                      <small title={`${entry.kind.toUpperCase()} · ${dimensionsLabel(entry) ? `${dimensionsLabel(entry)} px · ` : ""}${sizeLabel(entry.size)}`}>{dimensionsLabel(entry) ? `${dimensionsLabel(entry)} · ` : ""}{sizeLabel(entry.size)}{entry.duration != null ? ` · ${formatDuration(entry.duration)}` : ""}</small>
+                      {#if dateLabel(entry)}<small title={dateLabel(entry, true)}>{dateLabel(entry)}</small>{/if}
+                    {/if}
+                  </span>
+                </button>
+              </div>
+            {/each}
           {/if}
         </div>
-      </div>
-      <div class={["canvas", { spherical: (viewMode === "sphere" && !!preview) || selected?.kind === "insv" }]} aria-busy={loadingPreview}>
-        {#if loadingPreview}
-          <div class="empty" role="status"><span class="spinner"></span><p>{previewKind === "panorama" ? "Stitching 360° preview…" : "Loading photo…"}</p></div>
-        {:else if previewError}
-          <div class="empty">
-            <p class="error" role="alert">{previewError}</p>
-            <button class="text-button" onclick={() => requestPreview(previewKind)}>Retry</button>
-            {#if previewKind === "panorama"}<button class="text-button" onclick={() => changeView("original")}>View original</button>{/if}
+        {#if checkedEntries.length}
+          <div class="selection-bar">
+            <span>{checkedEntries.length > checkedShownCount ? `${checkedEntries.length - checkedShownCount} hidden by filters` : ""}</span>
+            <button class="text-button" onclick={() => checkedPaths.clear()}>Clear</button>
+            <button class="primary" disabled={loadingFolder} onclick={() => startExport(checkedEntries)}>Export {checkedEntries.length} selected</button>
           </div>
-        {:else if preview && selected}
-          {#if viewMode === "sphere" && preview.isPanorama}
-            {#key preview.url}
-              {#await import("./PanoramaViewer.svelte")}
-                <div class="empty" role="status"><p>Loading 360° viewer…</p></div>
-              {:then { default: PanoramaViewer }}
-                <PanoramaViewer url={preview.url} name={selected.name} />
+        {/if}
+      </section>
+
+      <main class="viewer" aria-label="Photo preview">
+        <div class="viewer-header">
+          <h2>Preview</h2>
+          <div class="viewer-actions">
+            {#if hasPanorama}
+              <div class="view-modes" role="group" aria-label="Preview mode">
+                <button class={{ active: viewMode === "sphere" }} aria-pressed={viewMode === "sphere"} onclick={() => changeView("sphere")}>360°</button>
+                <button class={{ active: viewMode === "flat" }} aria-pressed={viewMode === "flat"} onclick={() => changeView("flat")}>Flat</button>
+                {#if selected?.kind === "insp"}
+                  <button class={{ active: viewMode === "original" }} aria-pressed={viewMode === "original"} onclick={() => changeView("original")}>Original</button>
+                {/if}
+              </div>
+            {:else if selected}
+              <span class="kind">{selected.kind.toUpperCase()}</span>
+            {/if}
+            {#if selected || expanded}
+              <button class="text-button expand" aria-pressed={expanded} title={expanded ? "Restore library (Esc)" : "Expand preview"} onclick={() => expanded = !expanded}>{expanded ? "Library" : "Expand"}</button>
+            {/if}
+            {#if selected?.kind === "insp" || selected?.kind === "insv"}
+              <button class={checkedEntries.length ? "secondary" : "primary"} title={`Export ${selected.name}`} onclick={() => selected && startExport([selected])}>Export this {selected.kind === "insv" ? "video" : "photo"}</button>
+            {/if}
+          </div>
+        </div>
+        <div class={["canvas", { spherical: (viewMode === "sphere" && !!preview) || selected?.kind === "insv" }]} aria-busy={loadingPreview}>
+          {#if loadingPreview}
+            <div class="empty" role="status"><span class="spinner"></span><p>{previewKind === "panorama" ? "Stitching 360° preview…" : "Loading photo…"}</p></div>
+          {:else if previewError}
+            <div class="empty">
+              <p class="error" role="alert">{previewError}</p>
+              <button class="text-button" onclick={() => requestPreview(previewKind)}>Retry</button>
+              {#if previewKind === "panorama"}<button class="text-button" onclick={() => changeView("original")}>View original</button>{/if}
+            </div>
+          {:else if preview && selected}
+            {#if viewMode === "sphere" && preview.isPanorama}
+              {#key preview.url}
+                {#await import("./PanoramaViewer.svelte")}
+                  <div class="empty" role="status"><p>Loading 360° viewer…</p></div>
+                {:then { default: PanoramaViewer }}
+                  <PanoramaViewer url={preview.url} name={selected.name} />
+                {:catch}
+                  <div class="empty"><p class="error" role="alert">Could not load the 360° viewer.</p><button class="text-button" onclick={() => changeView("flat")}>View flat panorama</button></div>
+                {/await}
+              {/key}
+            {:else}
+              <img class="photo" src={preview.url} alt={`Preview of ${selected.name}`} />
+            {/if}
+          {:else if selected?.kind === "insv"}
+            {#key selected.path}
+              {#await import("./VideoPreview.svelte")}
+                <div class="empty" role="status"><p>Loading video viewer…</p></div>
+              {:then { default: VideoPreview }}
+                <VideoPreview path={selected.path} name={selected.name} suspended={!!exportEntries} onDetails={(details: VideoDetails) => selected && indexDetails(selected.path, details)} />
               {:catch}
-                <div class="empty"><p class="error" role="alert">Could not load the 360° viewer.</p><button class="text-button" onclick={() => changeView("flat")}>View flat panorama</button></div>
+                <div class="empty" role="alert">Could not load the video viewer.</div>
               {/await}
             {/key}
           {:else}
-            <img class="photo" src={preview.url} alt={`Preview of ${selected.name}`} />
-          {/if}
-        {:else if selected?.kind === "insv"}
-          {#key selected.path}
-            {#await import("./VideoPreview.svelte")}
-              <div class="empty" role="status"><p>Loading video viewer…</p></div>
-            {:then { default: VideoPreview }}
-              <VideoPreview path={selected.path} name={selected.name} suspended={!!exportEntries} onDetails={(details: VideoDetails) => selected && indexDetails(selected.path, details)} />
-            {:catch}
-              <div class="empty" role="alert">Could not load the video viewer.</div>
-            {/await}
-          {/key}
-        {:else}
-          <div class="empty"><div class="empty-icon" aria-hidden="true">◉</div><h3>No photo selected</h3><p>Select a photo or INSV video from the library.</p></div>
-        {/if}
-      </div>
-      {#if selected}
-        <div class="photo-info">
-          <strong title={selected.name}>{selected.name}</strong>
-          <span>{selected.dimensions ? `${dimensionsLabel(selected)} px · ` : preview && previewKind === "original" ? `${preview.width} × ${preview.height} px · ` : ""}{sizeLabel(selected.size)}{selected.duration != null ? ` · ${formatDuration(selected.duration)}` : ""}</span>
-          {#if dateLabel(selected)}<span>{dateLabel(selected, true)}</span>{/if}
-          {#if selected.kind === "insp"}
-            <span class="notice">{viewMode === "original" ? "Original dual-fisheye photo" : `Stitched panorama${preview ? ` · ${preview.width} × ${preview.height} preview` : ""}`}</span>
+            <div class="empty"><div class="empty-icon" aria-hidden="true">◉</div><h3>No photo selected</h3><p>Select a photo or INSV video from the library.</p></div>
           {/if}
         </div>
-      {/if}
-    </main>
-  </div>
+        {#if selected}
+          <div class="photo-info">
+            <div class="info-summary">
+              <strong title={selected.name}>{selected.name}</strong>
+              <span>{sizeLabel(selected.size)}{selected.duration != null ? ` · ${formatDuration(selected.duration)}` : ""}{dateLabel(selected) ? ` · ${dateLabel(selected)}` : ""}</span>
+              <button class={["icon-button", { active: infoOpen }]} aria-label="File details" title="File details" aria-expanded={infoOpen} onclick={() => infoOpen = !infoOpen}>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><path d="M8 7.5V11M8 5v.2" /></svg>
+              </button>
+            </div>
+            {#if infoOpen}
+              <dl>
+                {#if selected.dimensions || (preview && previewKind === "original")}
+                  <dt>Dimensions</dt><dd>{selected.dimensions ? dimensionsLabel(selected) : `${preview?.width} × ${preview?.height}`} px</dd>
+                {/if}
+                {#if dateLabel(selected)}<dt>Date</dt><dd>{dateLabel(selected, true)}</dd>{/if}
+                {#if selected.kind === "insp"}
+                  <dt>Showing</dt><dd>{viewMode === "original" ? "Original dual-fisheye photo" : `Stitched panorama${preview ? ` · ${preview.width} × ${preview.height} preview` : ""}`}</dd>
+                {/if}
+                <dt>Location</dt><dd>{selected.path}</dd>
+              </dl>
+            {/if}
+          </div>
+        {/if}
+      </main>
+    </div>
+  {:else if !launching}
+    <StartScreen {sources} mounting={mountingDevice} message={mountError || startMessage} {sourceError} onOpen={openSource} onChooseFolder={chooseFolder} onRetry={refreshSources} />
+  {/if}
 </div>
 
 {#if exportEntries}
@@ -640,43 +735,49 @@
   .brand img { width: 30px; height: 30px; }
   .subtitle { color: #a0aabb; margin-right: auto; }
   .primary { border: 0; border-radius: 5px; background: #a9c0ff; color: #152344; font-weight: 650; padding: 9px 16px; }
+  .primary, .secondary { white-space: nowrap; }
   .primary:hover { background: #c2d1ff; }
   .secondary { border: 1px solid #415068; border-radius: 5px; background: #242e3d; color: #d8dfe9; font-weight: 600; padding: 8px 15px; }
   .secondary:hover { background: #303e51; }
-  .workspace { display: grid; grid-template-columns: 206px 300px minmax(0, 1fr); flex: 1; min-height: 0; }
+  .workspace { display: grid; grid-template-columns: 300px minmax(0, 1fr); flex: 1; min-height: 0; }
   .workspace.expanded { grid-template-columns: minmax(0, 1fr); }
-  .expanded .sidebar, .expanded .browser { display: none; }
-  .sidebar, .browser, .viewer { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-  .sidebar { background: #171c24; border-right: 1px solid #303844; padding: 15px 10px 10px; overflow: auto; }
-  .section-heading, .browser-actions { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
-  .section-heading { padding: 0 7px 12px; }
+  .expanded .browser { display: none; }
+  .browser, .viewer { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   h2 { margin: 0; color: #d8dfe9; font-size: 12px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; }
   .text-button { border: 0; background: transparent; color: #9db7ff; padding: 4px; font-size: 12px; }
   .text-button:hover:not(:disabled) { text-decoration: underline; }
-  .source, .file { display: flex; align-items: center; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 5px; width: 100%; min-width: 0; gap: 10px; padding: 9px; }
-  .source:hover, .file:hover { background: #242e3d; }
-  .source.active, .file.active { background: #263957; border-color: #415b91; }
-  .source-label, .file-label { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
-  .source-label strong, .source-label small, .file-label strong, .photo-info strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .file { display: flex; align-items: center; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 5px; width: 100%; min-width: 0; gap: 10px; padding: 9px; }
+  .file:hover { background: #242e3d; }
+  .file.active { background: #263957; border-color: #415b91; }
+  .file-label { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+  .file-label strong, .photo-info strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   strong { font-weight: 550; }
-  small, .muted, .path { color: #98a5b9; }
+  .file-label .file-name { display: flex; white-space: pre; }
+  .file-name span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .file-name span:last-child { flex-shrink: 0; }
+  small, .muted { color: #98a5b9; }
   small { font-size: 11px; }
-  .device-symbol { color: #9db7ff; font-size: 19px; }
-  .source-empty { padding: 0 7px; line-height: 1.6; }
-  .sidebar-footer { display: flex; align-items: center; padding: 12px 8px 3px; gap: 7px; margin-top: auto; color: #98a5b9; font-size: 11px; }
-  .status-dot { background: #88cbb0; width: 7px; height: 7px; border-radius: 50%; }
   .browser { background: #1b2029; border-right: 1px solid #303844; }
-  .browser-header { border-bottom: 1px solid #303844; padding: 17px 15px 12px; }
-  .library-controls { display: grid; gap: 7px; margin-top: 10px; }
-  .filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
-  .library-controls input, .library-controls select { min-width: 0; width: 100%; font: inherit; font-size: 12px; color: #d8dfe9; border: 1px solid #35404f; border-radius: 5px; background: #11151b; padding: 8px 7px; }
-  .library-controls input::placeholder { color: #98a5b9; }
-  .library-controls input:focus-visible, .library-controls select:focus-visible { outline: 2px solid #8ca9ff; outline-offset: -1px; }
-  .path { margin: 10px 0 3px; font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; text-align: left; }
-  .items { overflow-y: auto; flex: 1; padding: 8px; }
+  .browser-header { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; border-bottom: 1px solid #303844; padding: 10px 12px; }
+  .location { display: flex; align-items: center; gap: 4px; min-width: 0; margin-left: -5px; }
+  svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .icon-button { flex-shrink: 0; padding: 6px; border: 0; border-radius: 5px; background: transparent; color: #a0aabb; }
+  .icon-button:hover:not(:disabled), .icon-button.active { background: #242e3d; color: #e0e5ef; }
+  .library-controls { display: flex; gap: 6px; }
+  .search { flex: 1; min-width: 0; font: inherit; font-size: 12px; color: #d8dfe9; border: 1px solid #35404f; border-radius: 5px; background: #11151b; padding: 8px 9px; }
+  /* A native menu under an icon keeps search, filter and sort on one row. */
+  .icon-select { position: relative; display: grid; place-items: center; flex: 0 0 34px; border: 1px solid #35404f; border-radius: 5px; background: #11151b; color: #a0aabb; }
+  .icon-select:hover { background: #242e3d; color: #e0e5ef; }
+  .icon-select.changed { border-color: #415b91; background: #263957; color: #c9d8ff; }
+  .icon-select:focus-within { outline: 2px solid #8ca9ff; outline-offset: -1px; }
+  .icon-select select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; font: inherit; cursor: pointer; }
+  .search::placeholder { color: #98a5b9; }
+  .search:focus-visible { outline: 2px solid #8ca9ff; outline-offset: -1px; }
+  .items { scrollbar-width: thin; scrollbar-color: #415068 transparent; overflow-y: auto; flex: 1; padding: 8px; }
   .padded { margin: 8px; line-height: 1.6; }
-  .selection-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 10px; }
-  .select-all { display: flex; align-items: center; gap: 7px; color: #b9c5d8; font-size: 12px; }
+  .library-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 18px; color: #98a5b9; font-size: 11px; }
+  .select-all { display: flex; align-items: center; gap: 7px; color: #b9c5d8; font-size: 12px; cursor: pointer; }
+  .count { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
   input[type="checkbox"] { margin: 0; width: 15px; height: 15px; flex-shrink: 0; accent-color: #a9c0ff; cursor: pointer; }
   .file-row { display: flex; align-items: center; gap: 5px; }
   .file-row .file { flex: 1; }
@@ -688,8 +789,12 @@
   .file-thumbnail .file-icon { width: 100%; height: 100%; }
   .file-icon.file-thumbnail { background: #2b364a; }
   .file-icon.directory { color: #b1d7cd; background: #263c3c; border-color: #3b5351; }
-  .browser-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; border-top: 1px solid #303844; padding: 11px 15px; color: #98a5b9; font-size: 11px; }
-  .index-status { flex-basis: 100%; color: #aec4ff; }
+  .selection-bar { display: flex; align-items: center; gap: 10px; padding: 10px 15px; border-top: 1px solid #415b91; background: #202c42; }
+  .selection-bar span { flex: 1; min-width: 0; color: #b9c5d8; font-size: 11px; }
+  .notice-bar { display: flex; align-items: center; gap: 12px; flex-shrink: 0; padding: 7px 20px; border-bottom: 1px solid #303844; background: #202c42; font-size: 12px; }
+  .notice-bar span { min-width: 0; margin-right: auto; overflow-wrap: anywhere; }
+  .notice-bar.failed { background: #462d30; color: #ffb4a9; }
+  .index-status { color: #aec4ff; }
   .viewer { background: #11151b; }
   .viewer-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 59px; padding: 10px 20px; border-bottom: 1px solid #303844; }
   .viewer-actions { display: flex; align-items: center; gap: 9px; }
@@ -709,9 +814,14 @@
   .spinner { display: block; width: 24px; height: 24px; margin: 0 auto 12px; border: 2px solid #35465e; border-top-color: #a9c0ff; border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
-  .photo-info { display: flex; flex-direction: column; gap: 6px; padding: 15px 20px; border-top: 1px solid #303844; color: #98a5b9; font-size: 12px; }
+  .photo-info { padding: 6px 12px 6px 20px; border-top: 1px solid #303844; color: #98a5b9; font-size: 12px; }
+  .info-summary { display: flex; align-items: center; gap: 12px; }
+  .info-summary strong { min-width: 0; }
+  .info-summary span { flex: 1 0 auto; white-space: nowrap; }
+  dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 6px 0 8px; user-select: text; }
+  dt { color: #7f8ca1; }
+  dd { margin: 0; color: #c2cddd; overflow-wrap: anywhere; }
   .photo-info strong { color: #e1e6ef; font-size: 13px; }
-  .notice { color: #aec4ff; }
   .error { color: #ffb4a9; overflow-wrap: anywhere; padding: 7px 12px; }
-  @media (max-width: 900px) { .workspace { grid-template-columns: 160px 238px minmax(0, 1fr); } .subtitle { display: none; } .brand { margin-right: auto; } .canvas { padding: 12px; } .canvas.spherical { padding: 0; } .viewer-header { padding-inline: 12px; } .file-thumbnail { flex-basis: 58px; height: 40px; } }
+  @media (max-width: 900px) { .workspace { grid-template-columns: 270px minmax(0, 1fr); } .canvas { padding: 12px; } .canvas.spherical { padding: 0; } .viewer-header { padding-inline: 12px; } .file-thumbnail { flex-basis: 58px; height: 40px; } }
 </style>

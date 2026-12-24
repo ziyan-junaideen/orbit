@@ -26,7 +26,7 @@ This build requires OpenCV 5.1. If Pacman reports an incompatible version, use t
 
 ## Features
 
-- Detect USB cameras and removable storage automatically using UDisks2 and Linux mount information. Mount connected storage from the sidebar and open an attached camera's `DCIM` folder directly.
+- Detect USB cameras and removable storage automatically using UDisks2 and Linux mount information. Mount connected storage from the start screen or source menu and open an attached camera's `DCIM` folder directly.
 - Browse local folders with lazily loaded photo and video thumbnails, dimensions, capture dates, video durations, filename search, media-type filters and name/date/size sorting.
 - Decode INSP and JPEG photos on a background Rust thread and show their original image and dimensions.
 - Automatically stitch an INSP into a 3072 × 1536 interactive panorama. View complete JPEG photo spheres directly using their GPano metadata.
@@ -37,7 +37,7 @@ The [Python stitching prototype](artifacts/README.md) remains available for comp
 
 ## Opening files on Linux
 
-Run `orbit360` to start with the device browser, or pass one local folder or media file.
+Run `orbit360` to choose a device or folder on the start screen, or pass one local folder or media file.
 For example, `orbit360 "/path/to/Camera 01.INSP"` opens its folder and previews the photo.
 Orbit also accepts INSV and JPEG files. Each launch opens a new window.
 
@@ -47,25 +47,25 @@ installed by the package. A standalone build does not register them.
 
 ## Browsing the library
 
-Connect a camera in USB disk mode or insert a memory card. The Devices sidebar updates automatically as storage is connected, mounted or removed. Select a mounted device to browse it, or select **Click to mount** to mount a connected USB filesystem through UDisks2. On Linux desktops without UDisks2, Orbit still detects changes in the conventional mount directories. Removing the storage being browsed clears the library and preview, and interrupts an active export using that storage while keeping completed results.
+Connect a camera in USB disk mode or insert a memory card. The start screen lists connected storage and updates automatically as it is connected, mounted or removed. Select a device to browse it, mounting it through UDisks2 first if needed, or choose **Open folder**. While browsing, use the source menu beside the Orbit logo to switch to another device or folder. A notice offers to open storage connected in the meantime. On Linux desktops without UDisks2, Orbit still detects changes in the conventional mount directories. Removing the storage being browsed returns to the start screen, and interrupts an active export using that storage while keeping completed results.
 
 Open a camera or folder to list its media immediately. Orbit loads thumbnails near the visible rows, generating small horizon-level panoramas from the original ONE's embedded dual-fisheye JPEG previews whenever possible. Other photos use their embedded JPEG preview or a reduced image decoded on demand. INSV thumbnails use a calibrated projection of the first decoded video frame. A bounded in-memory thumbnail cache keeps scrolling responsive.
 
-Photo dimensions and the EXIF capture date as recorded by the camera are read from JPEG headers in the background. FFprobe supplies video dimensions, duration, frame rate and capture timestamps. Files without capture metadata show their filesystem modification date. Use the search field, media-type filter and sort menu to find photos by name, date or size. Date sorting starts with filesystem dates while indexing and switches to capture dates as soon as indexing is complete.
+Photo dimensions and the EXIF capture date as recorded by the camera are read from JPEG headers in the background. FFprobe supplies video dimensions, duration, frame rate and capture timestamps. Files without capture metadata show their filesystem modification date. Use the search field and the filter and sort buttons beside it to find photos by name, type, date or size. Select a folder in the path above the search field to go back to it. Date sorting starts with filesystem dates while indexing and switches to capture dates as soon as indexing is complete.
 
-The selection checkbox selects matching exportable INSP photos and INSV videos in the filtered list. Previously checked files remain selected across filters, with the number of hidden selections shown in the library footer. Use **Clear** to clear the entire selection.
+The selection checkbox selects matching exportable INSP photos and INSV videos in the filtered list. Previously checked files remain selected across filters, with the number of hidden selections shown in the selection bar below the library. Use **Clear** to clear the entire selection.
 
 ## Interactive preview
 
-Select an INSP photo in the library to open a stitched 360° preview. Drag the photo with your mouse or touch screen, or use the arrow keys while the viewer is focused. Scroll, pinch or use the zoom buttons to change the field of view. **Reset view** restores the initial angle and zoom.
+Select an INSP photo in the library to open a stitched 360° preview, and press the up and down arrow keys to step through the library. Drag the photo with your mouse or touch screen, or use the arrow keys while the viewer is focused. Scroll, pinch or use the zoom buttons to change the field of view. **Reset view** restores the initial angle and zoom.
 
-Switch between **360°**, **Flat** and **Original** to inspect the spherical image, the stitched equirectangular panorama and the source dual-fisheye photograph. The **Expand** button gives the preview the full application workspace. Press Escape or select **Library** to restore the media browser.
+Switch between **360°**, **Flat** and **Original** to inspect the spherical image, the stitched equirectangular panorama and the source dual-fisheye photograph. The **Expand** button gives the preview the full application workspace. Press Escape or select **Library** to restore the media browser. The information button below the preview shows the file's dimensions, capture date and location.
 
 Preview stitching runs on a background Rust thread. Rapid selection changes retain only the latest pending request, and switching preview modes reuses the result already rendered for the selected photo. Three.js renders the panorama locally using WebGL.
 
 ## Exporting photos
 
-Preview an INSP and select **Export photo**, or use the checkboxes in the library to select multiple INSP files. The selection checkbox selects every exportable INSP or INSV in the current unfiltered folder. Use the export button and pick a destination folder using the native folder dialog.
+Preview an INSP and select **Export this photo**, or use the checkboxes in the library to select multiple INSP files and choose **Export _N_ selected** in the bar below the library. **Export this photo** always exports the previewed photo, regardless of the checkboxes. The selection checkbox selects every exportable INSP or INSV in the current unfiltered folder. Then pick a destination folder using the native folder dialog.
 
 Orbit exports each selected photo at its original resolution and automatically levels its horizon. The output uses the original filename with a `.jpg` extension, retaining capture EXIF and Photo Sphere XMP for interactive viewers such as Google Photos. Existing destination files are protected.
 
@@ -75,7 +75,7 @@ The export dialog shows the current photo, progress and individual results. **Ca
 
 Select a legacy ONE INSV clip to open the interactive video preview. Press Play, seek with the timeline, drag to look around, or switch between **360°** and **Original**. The same decoder and audio track stay active across preview modes. Orbit streams the selected file directly to the webview through a local, seekable media session, and uses WebGL to stitch the two lenses during playback. Even multi-gigabyte recordings require no full-file conversion or copy before viewing.
 
-Select **Export video** or check video files alongside INSP photos and choose a destination. Video exports use the source resolution and frame rate, H.264 with AAC audio, capture timestamps, and [Spatial Media V2 spherical metadata](https://github.com/google/spatial-media/blob/master/docs/spherical-video-v2-rfc.md). The dialog reports per-video progress and supports cancellation and safe retries. Export maps are computed once and reused for each frame, with a fixed overlap blend. The initial orientation is leveled using the first 500 ms of valid accelerometer samples when available.
+Select **Export this video** or check video files alongside INSP photos and choose a destination. Video exports use the source resolution and frame rate, H.264 with AAC audio, capture timestamps, and [Spatial Media V2 spherical metadata](https://github.com/google/spatial-media/blob/master/docs/spherical-video-v2-rfc.md). The dialog reports per-video progress and supports cancellation and safe retries. Export maps are computed once and reused for each frame, with a fixed overlap blend. The initial orientation is leveled using the first 500 ms of valid accelerometer samples when available.
 
 The initial video implementation supports the original ONE's single-stream dual-fisheye layout and legacy `n2_` calibration. It uses a fixed initial horizon throughout the clip. Per-frame gyro stabilization, optical-flow seam refinement for motion, reframed flat video export, and multi-stream cameras are future work. A moving camera can introduce tilt after the start of the clip.
 
