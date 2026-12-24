@@ -14,7 +14,7 @@ mapfile -t packages < <(awk '$1 ~ /^(make|check)?depends$/ {sub(/[<>=].*/, "", $
 # Pacman installs by name. makepkg enforces the exact OpenCV bounds.
 pacman -Syu --needed --noconfirm rust "${packages[@]}"
 as_builder makepkg --cleanbuild --noconfirm
-pkg=(orbit-*-x86_64.pkg.tar.zst)
+pkg=(orbit360-*-x86_64.pkg.tar.zst)
 [[ ${#pkg[@]} == 1 && -f ${pkg[0]} ]]
 as_builder src/orbit-*/scripts/check-arch-package.sh "${pkg[0]}"
 install -m644 "${pkg[0]}" /output/

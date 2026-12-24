@@ -32,7 +32,7 @@ development environment. A clean installation remains a release requirement.
   still scans `/proc/self/mountinfo` for mounted media under `/media` and
   `/run/media`. No developer-specific absolute paths were found in the GUI
   or Rust runtime sources.
-- Install `orbit`, `orbit-stitch` and `orbit-video` on PATH. Verify both CLI
+- Install `orbit360`, `orbit-stitch` and `orbit-video` on PATH. Verify both CLI
   tools independently of the desktop bundle.
 
 ## Desktop integration
@@ -41,7 +41,7 @@ Run `scripts/install-linux-desktop.sh "$pkgdir"` from the repository root
 when building the Arch package. It stages the launcher, MIME definitions,
 AppStream metadata and five hicolor icon sizes under the package root.
 Install the binaries separately and let the distribution update desktop and
-MIME caches. The launcher and icon use `orbit` to match the observed native
+MIME caches. The launcher and icon use `orbit360` to match the observed native
 Wayland class. The AppStream component ID remains `com.jdeen.orbit`.
 
 Run `scripts/check-linux-desktop.sh` to validate a temporary installation

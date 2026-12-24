@@ -12,7 +12,7 @@ Publishing remains a manual decision.
 2. Download and extract the **orbit-arch** artifact. Run
    `sha256sum --check SHA256SUMS` in the extracted folder.
 3. On a clean Omarchy test machine, install the package with
-   `sudo pacman -U ./orbit-*.pkg.tar.zst`. Verify the launcher, opening camera
+   `sudo pacman -U ./orbit360-*.pkg.tar.zst`. Verify the launcher, opening camera
    files, playback with sound, seeking, export and device removal against
    the [Omarchy checklist](omarchy-release.md). Test an upgrade from the
    previous package when one exists.

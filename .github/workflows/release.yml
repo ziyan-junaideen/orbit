@@ -63,7 +63,7 @@ jobs:
         env:
           REVISION: ${{ needs.package.outputs.revision }}
         run: |
-          packages=(orbit-*-x86_64.pkg.tar.zst)
+          packages=(orbit360-*-x86_64.pkg.tar.zst)
           [[ ${#packages[@]} == 1 && -s ${packages[0]} ]]
           archive="${packages[0]%-x86_64.pkg.tar.zst}-source.tar.gz"
           sha256sum "${packages[0]}" "$archive" | cmp - SHA256SUMS
@@ -79,4 +79,4 @@ jobs:
           flags=()
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$TAG" --draft --verify-tag --generate-notes \
-            --title "Orbit $TAG" "${flags[@]}" orbit-*-x86_64.pkg.tar.zst orbit-*-source.tar.gz SHA256SUMS
+            --title "Orbit $TAG" "${flags[@]}" orbit360-*-x86_64.pkg.tar.zst orbit360-*-source.tar.gz SHA256SUMS

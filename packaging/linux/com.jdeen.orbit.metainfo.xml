@@ -11,10 +11,10 @@
     <p>Open a local folder or connected camera to explore media from the original Insta360 ONE.
     Preview photos and videos in 360° and export stitched panoramas as JPEG photos or spherical MP4 videos.</p>
   </description>
-  <launchable type="desktop-id">orbit.desktop</launchable>
+  <launchable type="desktop-id">orbit360.desktop</launchable>
   <url type="homepage">https://github.com/ziyan-junaideen/orbit</url>
   <provides>
-    <binary>orbit</binary>
+    <binary>orbit360</binary>
     <mediatype>image/x-insta360-insp</mediatype>
     <mediatype>video/x-insta360-insv</mediatype>
   </provides>

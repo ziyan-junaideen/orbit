@@ -2,7 +2,7 @@
 
 Orbit's MPL-2.0 licence covers Orbit code. Dependencies retain their own
 licences. The Arch package installs the full Orbit licence, source location
-and generated dependency notices under `/usr/share/licenses/orbit/`.
+and generated dependency notices under `/usr/share/licenses/orbit360/`.
 
 ## Components included in builds
 

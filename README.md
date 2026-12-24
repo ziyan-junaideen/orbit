@@ -26,8 +26,8 @@ See the [release guide](docs/releases.md) for GitHub Actions test builds and dra
 
 ## Opening files on Linux
 
-Run `orbit` to start with the device browser, or pass one local folder or media file.
-For example, `orbit "/path/to/Camera 01.INSP"` opens its folder and previews the photo.
+Run `orbit360` to start with the device browser, or pass one local folder or media file.
+For example, `orbit360 "/path/to/Camera 01.INSP"` opens its folder and previews the photo.
 Orbit also accepts INSV and JPEG files. Each launch opens a new window.
 
 The Linux desktop entry offers **Open With → Orbit** for INSP and INSV files.
@@ -126,4 +126,4 @@ See [third-party notices](THIRD_PARTY_NOTICES.md).
 For the source corresponding to a release, download the source archive from
 [Orbit releases](https://github.com/ziyan-junaideen/orbit/releases). Arch
 packages also identify their exact source commit in
-`/usr/share/licenses/orbit/SOURCE.txt`.
+`/usr/share/licenses/orbit360/SOURCE.txt`.
