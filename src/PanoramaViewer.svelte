@@ -192,30 +192,34 @@
     let frame = 0;
     let textureReady = false;
 
+    function draw() {
+      const azimuth = yaw * Math.PI / 180;
+      // Avoid the singular up-vector when looking exactly at either pole.
+      const elevation = Math.max(-89.99, Math.min(89.99, pitch)) * Math.PI / 180;
+      direction.set(
+        Math.cos(elevation) * Math.sin(azimuth),
+        Math.sin(elevation),
+        -Math.cos(elevation) * Math.cos(azimuth),
+      );
+      camera.lookAt(direction);
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+      if (video && videoCanvas && videoContext && videoTexture &&
+          video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+          video.currentTime !== lastVideoTime) {
+        videoContext.drawImage(video, 0, 0, videoCanvas.width, videoCanvas.height);
+        videoTexture.needsUpdate = true;
+        lastVideoTime = video.currentTime;
+      }
+      renderer.render(scene, camera);
+      if (video && !video.paused && !video.ended) redraw();
+    }
+
     redraw = () => {
       if (disposed || frame || !textureReady) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        const azimuth = yaw * Math.PI / 180;
-        // Avoid the singular up-vector when looking exactly at either pole.
-        const elevation = Math.max(-89.99, Math.min(89.99, pitch)) * Math.PI / 180;
-        direction.set(
-          Math.cos(elevation) * Math.sin(azimuth),
-          Math.sin(elevation),
-          -Math.cos(elevation) * Math.cos(azimuth),
-        );
-        camera.lookAt(direction);
-        camera.fov = fov;
-        camera.updateProjectionMatrix();
-        if (video && videoCanvas && videoContext && videoTexture &&
-            video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-            video.currentTime !== lastVideoTime) {
-          videoContext.drawImage(video, 0, 0, videoCanvas.width, videoCanvas.height);
-          videoTexture.needsUpdate = true;
-          lastVideoTime = video.currentTime;
-        }
-        renderer.render(scene, camera);
-        if (video && !video.paused && !video.ended) redraw();
+        draw();
       });
     };
 
@@ -253,7 +257,9 @@
       const height = Math.max(1, canvas.clientHeight);
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
-      redraw();
+      // Resizing clears the canvas. Draw before it is painted to avoid
+      // flickering while the library divider is dragged.
+      if (textureReady) draw();
     }
 
     function contextLost(event: Event) {

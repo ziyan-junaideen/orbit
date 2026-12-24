@@ -58,6 +58,12 @@
   let viewMode = $state<ViewMode>("original");
   let expanded = $state(false);
   let infoOpen = $state(false);
+  let gridView = $state(readSetting("library-view") === "grid");
+  const defaultLibraryWidth = 300;
+  const minLibraryWidth = 240;
+  const minViewerWidth = 480;
+  let libraryWidth = $state(Number(readSetting("library-width")) || defaultLibraryWidth);
+  let libraryElement = $state<HTMLElement>();
   let itemsElement = $state<HTMLElement>();
   let sourceError = $state("");
   let mountError = $state("");
@@ -102,6 +108,44 @@
   const shownConvertibleEntries = $derived(shownEntries.filter(entry => entry.kind === "insp" || entry.kind === "insv"));
   const checkedEntries = $derived(convertibleEntries.filter(entry => checkedPaths.has(entry.path)));
   const checkedShownCount = $derived(shownConvertibleEntries.filter(entry => checkedPaths.has(entry.path)).length);
+
+  // Layout preferences are optional. Orbit works without webview storage.
+  function readSetting(name: string) {
+    try { return localStorage.getItem(`orbit.${name}`); } catch { return null; }
+  }
+
+  function saveSetting(name: string, value: string) {
+    try { localStorage.setItem(`orbit.${name}`, value); } catch { /* Keep it for this session. */ }
+  }
+
+  function toggleGrid() {
+    gridView = !gridView;
+    saveSetting("library-view", gridView ? "grid" : "list");
+  }
+
+  function resizeLibrary(width: number) {
+    const available = libraryElement?.parentElement?.clientWidth ?? Infinity;
+    libraryWidth = Math.round(Math.max(minLibraryWidth, Math.min(available - minViewerWidth, width)));
+  }
+
+  function saveLibraryWidth() {
+    saveSetting("library-width", String(libraryWidth));
+  }
+
+  function dragDivider(event: PointerEvent) {
+    const divider = event.currentTarget as HTMLElement;
+    if (!libraryElement || !divider.hasPointerCapture(event.pointerId)) return;
+    resizeLibrary(event.clientX - libraryElement.getBoundingClientRect().left);
+  }
+
+  function dividerKeydown(event: KeyboardEvent) {
+    const step = event.key === "ArrowLeft" ? -20 : event.key === "ArrowRight" ? 20 : 0;
+    if (!step || !libraryElement) return;
+    event.preventDefault();
+    // The window may be too narrow for the preferred width, so step from the actual one.
+    resizeLibrary(libraryElement.offsetWidth + step);
+    saveLibraryWidth();
+  }
 
   function startExport(entries: Entry[]) {
     exportDeviceRemoved = false;
@@ -269,7 +313,10 @@
   function keydown(event: KeyboardEvent) {
     if (about.open || exportEntries) return;
     if (event.key === "Escape" && expanded) expanded = false;
-    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    // Up and down move by a row of tiles while the grid is visible.
+    const row = gridView && !expanded && itemsElement ? getComputedStyle(itemsElement).gridTemplateColumns.split(" ").length : 1;
+    const step = event.key === "ArrowDown" ? row : event.key === "ArrowUp" ? -row
+      : gridView && event.key === "ArrowRight" ? 1 : gridView && event.key === "ArrowLeft" ? -1 : 0;
     if (!step || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
     // Leave the arrow keys to the 360° viewer, menus and form controls.
     const target = event.target as HTMLElement;
@@ -543,11 +590,19 @@
         <button class="text-button" onclick={() => announcedSources.delete(newSource.id)}>Dismiss</button>
       </div>
     {/if}
-    <div class={["workspace", { expanded }]}>
-      <section class="browser" aria-label="Media browser">
+    <div class={["workspace", { expanded }]} style:--library-width={`${libraryWidth}px`} style:--library-min={`${minLibraryWidth}px`} style:--viewer-min={`${minViewerWidth}px`}>
+      <section class="browser" aria-label="Media browser" bind:this={libraryElement}>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+        <div class="divider" role="separator" aria-orientation="vertical" aria-label="Resize library" aria-valuemin={minLibraryWidth} aria-valuenow={libraryWidth} tabindex="0" title="Drag to resize. Double-click to reset."
+          onpointerdown={event => { if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId); }}
+          onpointermove={dragDivider} onlostpointercapture={saveLibraryWidth} onkeydown={dividerKeydown}
+          ondblclick={() => { resizeLibrary(defaultLibraryWidth); saveLibraryWidth(); }}></div>
         <div class="browser-header">
           <div class="location">
             {#if currentPath}<Breadcrumbs path={currentPath} root={activeMount} onBrowse={browse} />{/if}
+            <button class={["icon-button", { active: gridView }]} aria-label="Grid view" title={gridView ? "Show as list" : "Show as grid"} aria-pressed={gridView} onclick={toggleGrid}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h4v4h-4z" /></svg>
+            </button>
             <button class="icon-button" aria-label="Refresh folder" title="Refresh folder" disabled={loadingFolder} onclick={() => currentPath && browse(currentPath)}>
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2v3h-3" /></svg>
             </button>
@@ -579,7 +634,7 @@
         {#if folderError}
           <p class="error" role="alert">{folderError}</p>
         {/if}
-        <div class="items" {@attach watchItems} aria-busy={loadingFolder}>
+        <div class={["items", { grid: gridView }]} {@attach watchItems} aria-busy={loadingFolder}>
           {#if loadingFolder}
             <p class="muted padded">Reading folder…</p>
           {:else if !folder?.entries.length}
@@ -596,6 +651,7 @@
                   {#if entry.kind !== "folder"}
                     <span class="file-thumbnail" {@attach node => watchThumbnail(node, entry.path)} aria-hidden="true">
                       {#if thumbnails.get(entry.path)}<img src={thumbnails.get(entry.path) ?? ""} alt="" />{:else}<span class="file-icon">{entry.kind === "jpeg" ? "JPG" : entry.kind.toUpperCase()}</span>{/if}
+                      {#if gridView && entry.kind === "insv"}<span class="video-badge">▶{entry.duration != null ? ` ${formatDuration(entry.duration)}` : ""}</span>{/if}
                     </span>
                   {:else}
                     <span class={["file-icon", "file-thumbnail", { directory: entry.kind === "folder" }]} aria-hidden="true">DIR</span>
@@ -739,7 +795,7 @@
   .primary:hover { background: #c2d1ff; }
   .secondary { border: 1px solid #415068; border-radius: 5px; background: #242e3d; color: #d8dfe9; font-weight: 600; padding: 8px 15px; }
   .secondary:hover { background: #303e51; }
-  .workspace { display: grid; grid-template-columns: 300px minmax(0, 1fr); flex: 1; min-height: 0; }
+  .workspace { display: grid; grid-template-columns: clamp(var(--library-min), var(--library-width), max(var(--library-min), calc(100% - var(--viewer-min)))) minmax(0, 1fr); flex: 1; min-height: 0; }
   .workspace.expanded { grid-template-columns: minmax(0, 1fr); }
   .expanded .browser { display: none; }
   .browser, .viewer { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -757,7 +813,9 @@
   .file-name span:last-child { flex-shrink: 0; }
   small, .muted { color: #98a5b9; }
   small { font-size: 11px; }
-  .browser { background: #1b2029; border-right: 1px solid #303844; }
+  .divider { position: absolute; z-index: 5; top: 0; bottom: 0; right: -5px; width: 7px; cursor: col-resize; touch-action: none; }
+  .divider:hover, .divider:active, .divider:focus-visible { background: #415b91; outline: none; }
+  .browser { position: relative; background: #1b2029; border-right: 1px solid #303844; }
   .browser-header { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; border-bottom: 1px solid #303844; padding: 10px 12px; }
   .location { display: flex; align-items: center; gap: 4px; min-width: 0; margin-left: -5px; }
   svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -789,6 +847,16 @@
   .file-thumbnail .file-icon { width: 100%; height: 100%; }
   .file-icon.file-thumbnail { background: #2b364a; }
   .file-icon.directory { color: #b1d7cd; background: #263c3c; border-color: #3b5351; }
+  .items.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); align-content: start; gap: 6px; }
+  .grid > :not(.file-row) { grid-column: 1 / -1; }
+  .grid .file-row { position: relative; display: block; min-width: 0; }
+  .grid .file { flex-direction: column; align-items: stretch; gap: 6px; padding: 5px; }
+  .grid .file-thumbnail { position: relative; flex: none; width: 100%; height: auto; aspect-ratio: 2; }
+  .grid .file-thumbnail img { position: absolute; inset: 0; object-fit: cover; }
+  .grid .file-check { position: absolute; z-index: 1; top: 10px; left: 10px; margin: 0; }
+  .grid .selection-spacer, .grid small { display: none; }
+  .grid .file-name { font-size: 11px; }
+  .video-badge { position: absolute; right: 4px; bottom: 4px; padding: 2px 5px; border-radius: 3px; background: #080b12cc; color: #e0e5ef; font-size: 10px; font-variant-numeric: tabular-nums; }
   .selection-bar { display: flex; align-items: center; gap: 10px; padding: 10px 15px; border-top: 1px solid #415b91; background: #202c42; }
   .selection-bar span { flex: 1; min-width: 0; color: #b9c5d8; font-size: 11px; }
   .notice-bar { display: flex; align-items: center; gap: 12px; flex-shrink: 0; padding: 7px 20px; border-bottom: 1px solid #303844; background: #202c42; font-size: 12px; }
@@ -823,5 +891,5 @@
   dd { margin: 0; color: #c2cddd; overflow-wrap: anywhere; }
   .photo-info strong { color: #e1e6ef; font-size: 13px; }
   .error { color: #ffb4a9; overflow-wrap: anywhere; padding: 7px 12px; }
-  @media (max-width: 900px) { .workspace { grid-template-columns: 270px minmax(0, 1fr); } .canvas { padding: 12px; } .canvas.spherical { padding: 0; } .viewer-header { padding-inline: 12px; } .file-thumbnail { flex-basis: 58px; height: 40px; } }
+  @media (max-width: 900px) { .canvas { padding: 12px; } .canvas.spherical { padding: 0; } .viewer-header { padding-inline: 12px; } .file-thumbnail { flex-basis: 58px; height: 40px; } }
 </style>
