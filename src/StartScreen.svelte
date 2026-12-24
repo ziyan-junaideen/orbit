@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
-  import { sourceDetails, type Source } from "./sources";
+  import SourceIcon from "./SourceIcon.svelte";
+  import type { Source } from "./sources";
 
   let { sources, mounting, message, sourceError, onOpen, onChooseFolder, onSetClock, onRetry }: {
     sources: Source[];
@@ -25,13 +26,11 @@
       <p>Choose a connected device or a folder on this computer.</p>
       <ul>
         {#each sources as source (source.id)}
-          {const details = $derived(sourceDetails(source))}
           <li>
-            <button class="device" disabled={!source.browsePath && !!mounting} title={[details, source.mountPath].filter(Boolean).join("\n") || undefined} onclick={() => onOpen(source)}>
-              <span class="symbol" aria-hidden="true">▣</span>
+            <button class="device" disabled={!source.browsePath && !!mounting} title={source.mountPath ?? undefined} onclick={() => onOpen(source)}>
+              <span class="symbol"><SourceIcon camera={source.isCamera} /></span>
               <span class="label">
                 <strong>{source.name}</strong>
-                {#if details}<small>{details}</small>{/if}
                 <small>{mounting === source.id ? "Mounting…" : source.mountPath ? "Ready to browse" : "Click to mount"}</small>
               </span>
             </button>
@@ -41,8 +40,10 @@
     {:else}
       <p>Connect your camera in USB disk mode or insert a memory card. It will appear here automatically.</p>
     {/if}
-    <button class={["folder", { prominent: !sources.length }]} onclick={onChooseFolder}>Open folder…</button>
-    <p class="clock"><button class="link" onclick={onSetClock}>Set camera clock…</button></p>
+    <div class="actions">
+      <button class={["action", { prominent: !sources.length }]} onclick={onChooseFolder}>Open folder…</button>
+      <button class="action" onclick={onSetClock}>Set camera clock…</button>
+    </div>
   </div>
 </main>
 
@@ -54,16 +55,16 @@
   .error { margin-bottom: 14px; color: #ffb4a9; overflow-wrap: anywhere; }
   .link { padding: 0; border: 0; background: none; color: #9db7ff; text-decoration: underline; }
   ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; list-style: none; margin: 24px 0 0; padding: 0; }
-  li { flex: 0 1 250px; min-width: 0; }
-  .device { display: flex; align-items: center; gap: 13px; width: 100%; padding: 16px; text-align: left; background: #1b2029; border: 1px solid #35404f; border-radius: 8px; }
+  li { flex: 0 1 240px; min-width: 0; }
+  .device { display: flex; align-items: center; gap: 13px; width: 100%; padding: 14px; text-align: left; background: #1b2029; border: 1px solid #35404f; border-radius: 10px; }
   .device:hover:not(:disabled) { background: #242e3d; border-color: #415b91; }
-  .symbol { color: #9db7ff; font-size: 24px; }
+  .symbol { display: grid; flex-shrink: 0; place-items: center; width: 44px; height: 44px; border-radius: 8px; background: #263250; color: #a9c0ff; }
   .label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  strong { font-size: 14px; font-weight: 550; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  small { color: #98a5b9; font-size: 12px; overflow-wrap: anywhere; }
-  .folder { margin-top: 24px; padding: 9px 16px; border: 1px solid #415068; border-radius: 5px; background: #242e3d; color: #d8dfe9; font-weight: 600; }
-  .folder:hover { background: #303e51; }
-  .clock { margin-top: 18px; font-size: 13px; }
-  .folder.prominent { border-color: #a9c0ff; background: #a9c0ff; color: #152344; }
-  .folder.prominent:hover { background: #c2d1ff; }
+  strong { font-size: 15px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  small { color: #98a5b9; font-size: 12px; }
+  .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 24px; }
+  .action { padding: 9px 16px; border: 1px solid #415068; border-radius: 5px; background: #242e3d; color: #d8dfe9; font-weight: 600; }
+  .action:hover { background: #303e51; }
+  .action.prominent { border-color: #a9c0ff; background: #a9c0ff; color: #152344; }
+  .action.prominent:hover { background: #c2d1ff; }
 </style>

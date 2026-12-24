@@ -285,7 +285,8 @@ pub fn photo_metadata(path: PathBuf) -> Result<PhotoDetails, String> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn sample_insp_camera_model(folder: &Path) -> Option<String> {
+/// Names the camera that took the photos in a folder, such as `ONE X`.
+pub(crate) fn camera_model(folder: &Path) -> Option<String> {
     // Source discovery runs on device changes. Limit the sample to avoid
     // scanning the whole card, and read JPEG headers without decoding pixels.
     fs::read_dir(folder)
@@ -314,9 +315,9 @@ pub(crate) fn sample_insp_camera_model(folder: &Path) -> Option<String> {
             }
             // Insta360's OSC API reports the ONE X as "Insta360 One2".
             Some(if model.eq_ignore_ascii_case("Insta360 One2") {
-                "Insta360 ONE X".to_owned()
+                "ONE X".to_owned()
             } else {
-                model.to_owned()
+                model.strip_prefix("Insta360 ").unwrap_or(model).to_owned()
             })
         })
 }
@@ -514,12 +515,12 @@ mod tests {
         };
         let mut writer = Writer::new();
         writer.push_field(&capture);
-        let camera_model = Field {
+        let model = Field {
             tag: Tag::Model,
             ifd_num: In::PRIMARY,
             value: Value::Ascii(vec![b"Insta360 One2".to_vec()]),
         };
-        writer.push_field(&camera_model);
+        writer.push_field(&model);
         writer.set_jpeg(&thumbnail, In::THUMBNAIL);
         let mut exif = Cursor::new(Vec::new());
         writer.write(&mut exif, true).unwrap();
@@ -537,10 +538,7 @@ mod tests {
 
         let folder = list_folder(directory.path().to_path_buf()).unwrap();
         #[cfg(target_os = "linux")]
-        assert_eq!(
-            sample_insp_camera_model(directory.path()).as_deref(),
-            Some("Insta360 ONE X")
-        );
+        assert_eq!(camera_model(directory.path()).as_deref(), Some("ONE X"));
         assert_eq!(folder.entries.len(), 2);
         assert!(photo_metadata(directory.path().join("broken.jpg")).is_err());
         assert!(photo_thumbnail(directory.path().join("broken.jpg")).is_err());
@@ -573,8 +571,8 @@ mod tests {
             .into_iter()
             .find(|source| source.mount_path.as_deref() == Some(mount.as_str()))
             .expect("mounted camera was not discovered");
-        assert!(source.device_model.is_some());
-        assert!(source.photo_camera_model.is_some());
+        assert!(source.is_camera);
+        println!("Camera: {}", source.name);
         let start = std::time::Instant::now();
         let folder = list_folder(PathBuf::from(source.browse_path.unwrap())).unwrap();
         println!(

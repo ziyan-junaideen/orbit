@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { tick } from "svelte";
-  import { sourceDetails, withinMount, type Source } from "./sources";
+  import SourceIcon from "./SourceIcon.svelte";
+  import { withinMount, type Source } from "./sources";
 
   let { sources, path, mounting, sourceError, onOpen, onChooseFolder, onSetClock, onRetry }: {
     sources: Source[];
@@ -70,20 +71,16 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="source-menu" bind:this={root} onkeydown={keydown} onfocusout={event => { if (shown && event.relatedTarget && !root.contains(event.relatedTarget as Node)) hide(false); }}>
   <button class="trigger" bind:this={trigger} aria-haspopup="menu" aria-expanded={shown} title={path ?? "Switch device or folder"} onclick={() => shown ? hide() : show()}>
-    <span class="symbol" aria-hidden="true">{active || mounting ? "▣" : "▤"}</span>
+    <span class="symbol" aria-hidden="true">{#if active}<SourceIcon camera={active.isCamera} size={16} />{:else}▤{/if}</span>
     <span class="name">{label}</span>
     <span class="chevron" aria-hidden="true"></span>
   </button>
   {#if shown}
     <div class="menu" role="menu" aria-label="Switch device or folder" bind:this={menu}>
       {#each sources as source (source.id)}
-        {const details = $derived(sourceDetails(source))}
-        <button role="menuitem" class={{ active: source === active }} aria-current={source === active} disabled={!source.browsePath && !!mounting} title={[details, source.mountPath].filter(Boolean).join("\n") || undefined} onclick={() => choose(() => onOpen(source))}>
-          <span class="symbol" aria-hidden="true">▣</span>
-          <span class="source-label">
-            <span class="name">{source.name}</span>
-            {#if details}<small>{details}</small>{/if}
-          </span>
+        <button role="menuitem" class={{ active: source === active }} aria-current={source === active} disabled={!source.browsePath && !!mounting} title={source.mountPath ?? undefined} onclick={() => choose(() => onOpen(source))}>
+          <span class="symbol"><SourceIcon camera={source.isCamera} size={16} /></span>
+          <span class="name">{source.name}</span>
           <small>{source === active ? "Current" : mounting === source.id ? "Mounting…" : source.mountPath ? "" : "Mount"}</small>
         </button>
       {:else}
@@ -112,9 +109,7 @@
   .trigger { max-width: min(320px, 45vw); padding: 8px 12px; border: 1px solid #415068; background: #242e3d; color: #d8dfe9; font-weight: 600; }
   .trigger:hover, .trigger[aria-expanded="true"] { background: #303e51; }
   .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .source-label { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; }
-  .source-label small { overflow-wrap: anywhere; }
-  .symbol { flex: 0 0 15px; text-align: center; color: #9db7ff; font-size: 15px; line-height: 1; }
+  .symbol { flex: 0 0 16px; text-align: center; color: #9db7ff; font-size: 15px; line-height: 1; }
   .chevron { flex-shrink: 0; width: 7px; height: 7px; margin: -4px 1px 0 3px; border: solid #a0aabb; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
   .menu { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: 270px; max-height: 60vh; overflow-y: auto; padding: 6px; border: 1px solid #415068; border-radius: 8px; background: #1b2029; box-shadow: 0 12px 36px #0009; }
   .menu button { width: 100%; padding: 9px 10px; border: 0; background: transparent; }

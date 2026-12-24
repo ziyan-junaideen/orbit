@@ -49,7 +49,7 @@ installed by the package. A standalone build does not register them.
 
 Connect a camera in USB disk mode or insert a memory card. The start screen lists connected storage and updates automatically as it is connected, mounted or removed. Select a device to browse it, mounting it through UDisks2 first if needed, or choose **Open folder**. While browsing, use the source menu beside the Orbit logo to switch to another device or folder. A notice offers to open storage connected in the meantime. On Linux desktops without UDisks2, Orbit still detects changes in the conventional mount directories. Removing the storage being browsed returns to the start screen, and interrupts an active export using that storage while keeping completed results.
 
-Orbit shows the storage model reported by Linux and, when available, the camera model recorded in a sample INSP photo. A photo's model describes the camera that took it, so the same label can appear when you insert a memory card or connect a drive containing copied photos.
+Orbit names a camera after the model recorded in its photos, such as **ONE X**. A memory card from the camera shows the same name.
 
 USB disk mode exposes only the camera's media. To set its clock, see [Setting the camera clock](#setting-the-camera-clock).
 
