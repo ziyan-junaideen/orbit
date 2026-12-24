@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
-  import type { Source } from "./sources";
+  import { sourceDetails, type Source } from "./sources";
 
   let { sources, mounting, message, sourceError, onOpen, onChooseFolder, onRetry }: {
     sources: Source[];
@@ -24,11 +24,13 @@
       <p>Choose a connected device or a folder on this computer.</p>
       <ul>
         {#each sources as source (source.id)}
+          {const details = $derived(sourceDetails(source))}
           <li>
-            <button class="device" disabled={!source.browsePath && !!mounting} title={source.mountPath ?? undefined} onclick={() => onOpen(source)}>
+            <button class="device" disabled={!source.browsePath && !!mounting} title={[details, source.mountPath].filter(Boolean).join("\n") || undefined} onclick={() => onOpen(source)}>
               <span class="symbol" aria-hidden="true">▣</span>
               <span class="label">
                 <strong>{source.name}</strong>
+                {#if details}<small>{details}</small>{/if}
                 <small>{mounting === source.id ? "Mounting…" : source.mountPath ? "Ready to browse" : "Click to mount"}</small>
               </span>
             </button>
@@ -56,7 +58,7 @@
   .symbol { color: #9db7ff; font-size: 24px; }
   .label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   strong { font-size: 14px; font-weight: 550; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  small { color: #98a5b9; font-size: 12px; }
+  small { color: #98a5b9; font-size: 12px; overflow-wrap: anywhere; }
   .folder { margin-top: 24px; padding: 9px 16px; border: 1px solid #415068; border-radius: 5px; background: #242e3d; color: #d8dfe9; font-weight: 600; }
   .folder:hover { background: #303e51; }
   .folder.prominent { border-color: #a9c0ff; background: #a9c0ff; color: #152344; }

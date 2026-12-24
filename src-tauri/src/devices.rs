@@ -6,6 +6,8 @@ use serde::Serialize;
 pub struct Source {
     pub id: String,
     pub name: String,
+    pub device_model: Option<String>,
+    pub photo_camera_model: Option<String>,
     pub mount_path: Option<String>,
     pub browse_path: Option<String>,
     pub device_path: Option<String>,
@@ -44,6 +46,7 @@ mod linux {
     struct Volume {
         device_path: String,
         name: String,
+        model: Option<String>,
         mount_paths: Vec<String>,
     }
 
@@ -94,9 +97,21 @@ mod linux {
                     .or_else(|| label(drive, "Model"))
                     .unwrap_or_else(|| path.rsplit('/').next().unwrap_or("Removable storage"))
                     .to_owned();
+                let model = match (label(drive, "Vendor"), label(drive, "Model")) {
+                    (Some(vendor), Some(model))
+                        if !model
+                            .to_ascii_lowercase()
+                            .starts_with(&vendor.to_ascii_lowercase()) =>
+                    {
+                        Some(format!("{vendor} {model}"))
+                    }
+                    (_, Some(model)) => Some(model.to_owned()),
+                    (vendor, None) => vendor.map(str::to_owned),
+                };
                 Some(Volume {
                     device_path: path.to_string(),
                     name,
+                    model,
                     mount_paths,
                 })
             })
@@ -132,9 +147,9 @@ mod linux {
     }
 
     fn discover_sources(mountinfo: &str, volumes: &[Volume]) -> Vec<Source> {
-        let external_mounts: HashSet<_> = volumes
+        let mounted_volumes: HashMap<_, _> = volumes
             .iter()
-            .flat_map(|volume| &volume.mount_paths)
+            .flat_map(|volume| volume.mount_paths.iter().map(move |path| (path, volume)))
             .collect();
         let mut sources = Vec::new();
         let mut seen = HashSet::new();
@@ -148,10 +163,8 @@ mod linux {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if !path.starts_with("/run/media")
-                && !path.starts_with("/media")
-                && !external_mounts.contains(&mount_path)
-            {
+            let volume = mounted_volumes.get(&mount_path);
+            if !path.starts_with("/run/media") && !path.starts_with("/media") && volume.is_none() {
                 continue;
             }
             if !seen.insert(mount_path.clone()) {
@@ -167,6 +180,10 @@ mod linux {
                 } else {
                     name.to_owned()
                 },
+                device_model: volume.and_then(|volume| volume.model.clone()),
+                photo_camera_model: (browse_path != path)
+                    .then(|| crate::library::sample_insp_camera_model(&browse_path))
+                    .flatten(),
                 mount_path: Some(mount_path),
                 browse_path: Some(browse_path.to_string_lossy().into_owned()),
                 device_path: None,
@@ -179,6 +196,8 @@ mod linux {
             sources.push(Source {
                 id: volume.device_path.clone(),
                 name: volume.name.clone(),
+                device_model: volume.model.clone(),
+                photo_camera_model: None,
                 mount_path: None,
                 browse_path: None,
                 device_path: Some(volume.device_path.clone()),
@@ -242,6 +261,11 @@ mod linux {
                 .with_namespaced_path(ROOT),
             move |(interface, properties, invalidated): (String, PropMap, Vec<String>), _, _| {
                 if interface == FILESYSTEM
+                    || (interface == DRIVE
+                        && ["Vendor", "Model"].iter().any(|key| {
+                            properties.contains_key(*key)
+                                || invalidated.iter().any(|value| value == key)
+                        }))
                     || (interface == BLOCK
                         && ["IdLabel", "HintIgnore"].iter().any(|key| {
                             properties.contains_key(*key)
@@ -318,11 +342,13 @@ mod linux {
             fs::create_dir_all(path.join("DCIM/Camera01")).unwrap();
             let mounted = Volume {
                 name: "Camera Card".into(),
+                model: Some("Card reader".into()),
                 device_path: "/camera".into(),
                 mount_paths: vec![path.to_string_lossy().into_owned()],
             };
             let unmounted = Volume {
                 name: "USB card".into(),
+                model: None,
                 device_path: "/card".into(),
                 mount_paths: vec![],
             };
@@ -336,6 +362,8 @@ mod linux {
             let sources = discover_sources(&mountinfo(32), &volumes);
             assert_eq!(sources.len(), 2);
             assert_eq!(sources[0].name, "Camera (Camera Card)");
+            assert_eq!(sources[0].device_model.as_deref(), Some("Card reader"));
+            assert!(sources[0].photo_camera_model.is_none());
             assert!(
                 sources[0]
                     .browse_path
@@ -362,6 +390,11 @@ mod linux {
             for (path, bus) in [(drive.clone(), "usb"), (internal.clone(), "nvme")] {
                 let mut properties = PropMap::new();
                 properties.insert("ConnectionBus".into(), Variant(Box::new(bus.to_owned())));
+                properties.insert("Vendor".into(), Variant(Box::new("Ambarell".to_owned())));
+                properties.insert(
+                    "Model".into(),
+                    Variant(Box::new("A9 DSC EVK Platf".to_owned())),
+                );
                 objects.insert(path, HashMap::from([(DRIVE.into(), properties)]));
             }
             for (path, drive, ignore) in [
@@ -392,6 +425,10 @@ mod linux {
             let volumes = removable_volumes(&decoded);
             assert_eq!(volumes.len(), 1);
             assert_eq!(volumes[0].name, "SD card");
+            assert_eq!(
+                volumes[0].model.as_deref(),
+                Some("Ambarell A9 DSC EVK Platf")
+            );
             assert_eq!(volumes[0].device_path, "/usb");
             assert_eq!(volumes[0].mount_paths, ["/mnt/SD card"]);
         }

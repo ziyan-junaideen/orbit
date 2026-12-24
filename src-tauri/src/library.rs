@@ -274,6 +274,43 @@ pub fn photo_metadata(path: PathBuf) -> Result<PhotoDetails, String> {
     Ok(PhotoDetails::from(&header))
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn sample_insp_camera_model(folder: &Path) -> Option<String> {
+    // Source discovery runs on device changes. Limit the sample to avoid
+    // scanning the whole card, and read JPEG headers without decoding pixels.
+    fs::read_dir(folder)
+        .ok()?
+        .take(256)
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            media_kind(&entry.path()) == Some(MediaKind::Insp)
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+        })
+        .take(8)
+        .find_map(|entry| {
+            let mut file = BufReader::new(File::open(entry.path()).ok()?);
+            let header = JpegHeader::read(&mut file).ok()?;
+            let exif::Value::Ascii(values) = &header
+                .exif
+                .as_ref()?
+                .get_field(exif::Tag::Model, exif::In::PRIMARY)?
+                .value
+            else {
+                return None;
+            };
+            let model = std::str::from_utf8(values.first()?).ok()?.trim();
+            if model.is_empty() || model.len() > 80 || model.chars().any(char::is_control) {
+                return None;
+            }
+            // Insta360's OSC API reports the ONE X as "Insta360 One2".
+            Some(if model.eq_ignore_ascii_case("Insta360 One2") {
+                "Insta360 ONE X".to_owned()
+            } else {
+                model.to_owned()
+            })
+        })
+}
+
 fn encode_thumbnail(image: &DynamicImage, details: PhotoDetails) -> Result<Thumbnail, String> {
     Ok(Thumbnail {
         url: jpeg_data_url(image, 80)?,
@@ -467,6 +504,12 @@ mod tests {
         };
         let mut writer = Writer::new();
         writer.push_field(&capture);
+        let camera_model = Field {
+            tag: Tag::Model,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"Insta360 One2".to_vec()]),
+        };
+        writer.push_field(&camera_model);
         writer.set_jpeg(&thumbnail, In::THUMBNAIL);
         let mut exif = Cursor::new(Vec::new());
         writer.write(&mut exif, true).unwrap();
@@ -483,6 +526,11 @@ mod tests {
         fs::write(directory.path().join("broken.jpg"), b"broken JPEG").unwrap();
 
         let folder = list_folder(directory.path().to_path_buf()).unwrap();
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            sample_insp_camera_model(directory.path()).as_deref(),
+            Some("Insta360 ONE X")
+        );
         assert_eq!(folder.entries.len(), 2);
         assert!(photo_metadata(directory.path().join("broken.jpg")).is_err());
         assert!(photo_thumbnail(directory.path().join("broken.jpg")).is_err());
@@ -515,6 +563,8 @@ mod tests {
             .into_iter()
             .find(|source| source.mount_path.as_deref() == Some(mount.as_str()))
             .expect("mounted camera was not discovered");
+        assert!(source.device_model.is_some());
+        assert!(source.photo_camera_model.is_some());
         let start = std::time::Instant::now();
         let folder = list_folder(PathBuf::from(source.browse_path.unwrap())).unwrap();
         println!(
