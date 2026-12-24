@@ -6,21 +6,21 @@ Browse, preview, stitch and export 360° media on Linux. Orbit processes files l
 
 ## Install on Omarchy and Arch Linux
 
-[Download Orbit 0.2.0 for x86_64](https://github.com/ziyan-junaideen/orbit/releases/download/v0.2.0/orbit360-0.2.0-1-x86_64.pkg.tar.zst) or paste this block into a Bash terminal. It downloads the unsigned [GitHub release](https://github.com/ziyan-junaideen/orbit/releases/tag/v0.2.0), verifies its SHA-256 checksum and asks Pacman to install Orbit and its dependencies.
+[Download Orbit 0.3.0 for x86_64](https://github.com/ziyan-junaideen/orbit/releases/download/v0.3.0/orbit360-0.3.0-1-x86_64.pkg.tar.zst) or paste this block into a Bash terminal. It downloads the unsigned [GitHub release](https://github.com/ziyan-junaideen/orbit/releases/tag/v0.3.0), verifies its SHA-256 checksum and asks Pacman to install Orbit and its dependencies.
 
 ```bash
 (
   set -e
   file=$(mktemp --suffix=.pkg.tar.zst)
   trap 'unlink "$file"' EXIT
-  pkg=orbit360-0.2.0-1-x86_64.pkg.tar.zst
-  curl -fL "https://github.com/ziyan-junaideen/orbit/releases/download/v0.2.0/$pkg" -o "$file"
-  echo "81226695ce83f4c0bd350386718ecf07e007d55e3eaeef40f33ec94e11489eb6  $file" | sha256sum --check -
+  pkg=orbit360-0.3.0-1-x86_64.pkg.tar.zst
+  curl -fL "https://github.com/ziyan-junaideen/orbit/releases/download/v0.3.0/$pkg" -o "$file"
+  echo "5b80f4f1a1a35112faf293680daf895a8e8ed094f36aec56dbe082993d5f89ce  $file" | sha256sum --check -
   sudo pacman -U --needed "$file"
 )
 ```
 
-Press **Super + Space** on Omarchy and search for **Orbit**, or run `orbit360`. Connect your camera in USB disk mode or choose **Open folder**. The package also includes `orbit-stitch` and `orbit-video`.
+Press **Super + Space** on Omarchy and search for **Orbit**, or run `orbit360`. Connect your camera in USB disk mode or choose **Open folder**. The package also includes `orbit-clock`, `orbit-stitch` and `orbit-video`.
 
 This build requires OpenCV 5.1. If Pacman reports an incompatible version, use the [source build instructions](#development). Check [GitHub Releases](https://github.com/ziyan-junaideen/orbit/releases) for updates. To uninstall, run `sudo pacman -R orbit360`. The packages named `orbit` and `orbit-bin` are unrelated.
 
@@ -61,8 +61,6 @@ The selection checkbox selects matching exportable INSP photos and INSV videos i
 
 ## Setting the camera clock
 
-Available from Orbit 0.3.0.
-
 An Insta360 ONE X returns to 1 January 2018 when its battery is removed or left empty. Orbit can set the time and time zone from this computer over the camera's own Wi-Fi.
 
 Unplug the camera from USB, turn it on and choose **Set camera clock…** on the start screen or in the source menu. Orbit joins the camera's Wi-Fi through NetworkManager, sets the clock and reconnects to your previous network, which takes about 15 seconds. It asks for the camera's Wi-Fi password if this computer has not saved it, and does not store it. You are offline meanwhile if Wi-Fi is your only connection.
@@ -74,10 +72,10 @@ Without NetworkManager, use `orbit-clock` instead:
 3. Set the clock:
 
 ```sh
-cargo run --release --manifest-path src-tauri/Cargo.toml --bin orbit-clock
+orbit-clock
 ```
 
-Add `-- --check` to show the camera's time without changing it. The command reads the clock back afterwards and reports an error if the camera did not keep the new time. Files already recorded keep their old dates.
+Add `--check` to show the camera's time without changing it. The command reads the clock back afterwards and reports an error if the camera did not keep the new time. Files already recorded keep their old dates.
 
 This uses the undocumented connection made by Insta360's phone app. It has been tested on a ONE X with firmware 1.18.27.
 
