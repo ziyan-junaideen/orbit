@@ -2,13 +2,14 @@
 <script lang="ts">
   import { sourceDetails, type Source } from "./sources";
 
-  let { sources, mounting, message, sourceError, onOpen, onChooseFolder, onRetry }: {
+  let { sources, mounting, message, sourceError, onOpen, onChooseFolder, onSetClock, onRetry }: {
     sources: Source[];
     mounting: string | null;
     message: string;
     sourceError: string;
     onOpen: (source: Source) => void;
     onChooseFolder: () => void;
+    onSetClock: () => void;
     onRetry: () => void;
   } = $props();
 </script>
@@ -41,6 +42,7 @@
       <p>Connect your camera in USB disk mode or insert a memory card. It will appear here automatically.</p>
     {/if}
     <button class={["folder", { prominent: !sources.length }]} onclick={onChooseFolder}>Open folder…</button>
+    <p class="clock"><button class="link" onclick={onSetClock}>Set camera clock…</button></p>
   </div>
 </main>
 
@@ -61,6 +63,7 @@
   small { color: #98a5b9; font-size: 12px; overflow-wrap: anywhere; }
   .folder { margin-top: 24px; padding: 9px 16px; border: 1px solid #415068; border-radius: 5px; background: #242e3d; color: #d8dfe9; font-weight: 600; }
   .folder:hover { background: #303e51; }
+  .clock { margin-top: 18px; font-size: 13px; }
   .folder.prominent { border-color: #a9c0ff; background: #a9c0ff; color: #152344; }
   .folder.prominent:hover { background: #c2d1ff; }
 </style>

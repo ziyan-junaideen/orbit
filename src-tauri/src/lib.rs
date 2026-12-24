@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 pub mod camera_clock;
+#[cfg(target_os = "linux")]
+mod camera_wifi;
 mod capture_time;
 mod devices;
 mod export;
@@ -33,6 +35,63 @@ async fn mount_device(device_path: String) -> Result<String, String> {
     spawn_blocking(move || devices::mount_device(device_path))
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn camera_networks() -> Result<camera_wifi::Networks, String> {
+    spawn_blocking(camera_wifi::networks)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("{error:#}"))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClockResult {
+    /// The camera's new time in seconds since the Unix epoch, if it reports one.
+    unix_time: Option<i64>,
+    error: Option<String>,
+    /// Set when this computer could not return to its previous network.
+    warning: Option<String>,
+}
+
+/// Joins the camera's network, sets its clock and returns to the current one.
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn set_camera_clock(
+    network: String,
+    password: Option<String>,
+    utc_offset: i32,
+) -> Result<ClockResult, String> {
+    spawn_blocking(move || {
+        let (result, warning) = camera_wifi::on_network(&network, password.as_deref(), || {
+            camera_clock::sync(camera_clock::DEFAULT_ADDRESS.parse()?, utc_offset)
+        });
+        let (unix_time, error) = match result {
+            Ok(clock) => (clock.map(|clock| clock.unix_time), None),
+            Err(error) => (None, Some(format!("{error:#}"))),
+        };
+        ClockResult {
+            unix_time,
+            error,
+            warning,
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+async fn camera_networks() -> Result<(), String> {
+    Err("Setting the camera clock is supported on Linux.".into())
+}
+
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+async fn set_camera_clock() -> Result<ClockResult, String> {
+    Err("Setting the camera clock is supported on Linux.".into())
 }
 
 #[tauri::command]
@@ -117,6 +176,8 @@ pub fn run() {
             launch_target,
             mounted_sources,
             mount_device,
+            camera_networks,
+            set_camera_clock,
             list_folder,
             photo_preview,
             photo_metadata,

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 use std::net::SocketAddr;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use clap::Parser;
-use orbit_lib::camera_clock::{Camera, Clock, DEFAULT_ADDRESS};
+use orbit_lib::camera_clock::{Camera, Clock, DEFAULT_ADDRESS, sync};
 use time::{OffsetDateTime, UtcOffset, macros::format_description};
 
 /// Set an Insta360 camera's clock from this computer.
@@ -39,33 +39,20 @@ fn main() -> Result<()> {
     let args = Args::parse();
     let offset =
         UtcOffset::current_local_offset().context("could not read this computer's time zone")?;
-    let mut camera = Camera::connect(args.address)
-        .context("Connect this computer to the camera's Wi-Fi network, then try again")?;
-
-    match camera.clock()? {
+    let hint = "Connect this computer to the camera's Wi-Fi network, then try again";
+    match Camera::connect(args.address).context(hint)?.clock()? {
         Some(clock) => println!("Camera clock: {}", describe(clock, offset)?),
         None => println!("Camera clock: not reported by this camera"),
     }
     if args.check {
         return Ok(());
     }
-
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-    camera.set_clock(now, offset.whole_seconds())?;
-
-    let Some(after) = camera.clock()? else {
-        println!("The camera accepted the new time, but does not report its clock.");
-        println!("Take a photo and check the date in its filename.");
-        return Ok(());
-    };
-    ensure!(
-        (after.unix_time - now).abs() <= 10
-            && after
-                .utc_offset
-                .is_none_or(|seconds| seconds == offset.whole_seconds()),
-        "the camera accepted the new time but now reports {}",
-        describe(after, offset)?
-    );
-    println!("Now set to:   {}", describe(after, offset)?);
+    match sync(args.address, offset.whole_seconds())? {
+        Some(clock) => println!("Now set to:   {}", describe(clock, offset)?),
+        None => {
+            println!("The camera accepted the new time, but does not report its clock.");
+            println!("Take a photo and check the date in its filename.");
+        }
+    }
     Ok(())
 }

@@ -10,6 +10,7 @@ url='https://github.com/ziyan-junaideen/orbit'
 license=(MPL-2.0)
 depends=(cairo dbus ffmpeg gdk-pixbuf2 glib2 glibc gst-libav gst-plugins-good
          gtk3 libgcc libsoup3 libstdc++ 'opencv>=5.1' 'opencv<5.2' udisks2 webkit2gtk-4.1)
+optdepends=('networkmanager: set the camera clock from the app')
 makedepends=(cargo clang nodejs npm pkgconf python)
 checkdepends=(appstream desktop-file-utils shared-mime-info)
 options=(!debug !lto)

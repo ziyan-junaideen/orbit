@@ -3,13 +3,14 @@
   import { tick } from "svelte";
   import { sourceDetails, withinMount, type Source } from "./sources";
 
-  let { sources, path, mounting, sourceError, onOpen, onChooseFolder, onRetry }: {
+  let { sources, path, mounting, sourceError, onOpen, onChooseFolder, onSetClock, onRetry }: {
     sources: Source[];
     path: string | null;
     mounting: string | null;
     sourceError: string;
     onOpen: (source: Source) => void;
     onChooseFolder: () => void;
+    onSetClock: () => void;
     onRetry: () => void;
   } = $props();
 
@@ -97,6 +98,10 @@
         <span class="symbol" aria-hidden="true">▤</span>
         <span class="name">Open folder…</span>
       </button>
+      <button role="menuitem" onclick={() => choose(onSetClock)}>
+        <span class="symbol" aria-hidden="true">◷</span>
+        <span class="name">Set camera clock…</span>
+      </button>
     </div>
   {/if}
 </div>
@@ -109,7 +114,7 @@
   .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .source-label { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; }
   .source-label small { overflow-wrap: anywhere; }
-  .symbol { color: #9db7ff; font-size: 15px; line-height: 1; }
+  .symbol { flex: 0 0 15px; text-align: center; color: #9db7ff; font-size: 15px; line-height: 1; }
   .chevron { flex-shrink: 0; width: 7px; height: 7px; margin: -4px 1px 0 3px; border: solid #a0aabb; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
   .menu { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: 270px; max-height: 60vh; overflow-y: auto; padding: 6px; border: 1px solid #415068; border-radius: 8px; background: #1b2029; box-shadow: 0 12px 36px #0009; }
   .menu button { width: 100%; padding: 9px 10px; border: 0; background: transparent; }

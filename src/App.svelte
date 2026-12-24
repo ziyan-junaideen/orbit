@@ -9,6 +9,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { open } from "@tauri-apps/plugin-dialog";
   import Breadcrumbs from "./Breadcrumbs.svelte";
+  import CameraClockDialog from "./CameraClockDialog.svelte";
   import ExportDialog from "./ExportDialog.svelte";
   import SourceMenu from "./SourceMenu.svelte";
   import StartScreen from "./StartScreen.svelte";
@@ -51,6 +52,7 @@
   let sortMode = $state<SortMode>("name-asc");
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   let exportEntries = $state<Entry[] | null>(null);
+  let settingClock = $state(false);
   let exportDestination = $state("");
   let exportDeviceRemoved = $state(false);
   let original = $state<Preview | null>(null);
@@ -311,7 +313,7 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (about.open || exportEntries) return;
+    if (about.open || exportEntries || settingClock) return;
     if (event.key === "Escape" && expanded) expanded = false;
     // Up and down move by a row of tiles while the grid is visible.
     const row = gridView && !expanded && itemsElement ? getComputedStyle(itemsElement).gridTemplateColumns.split(" ").length : 1;
@@ -571,7 +573,7 @@
       <img src="/favicon.png" alt="" /> <span>Orbit</span>
     </button>
     {#if browsing}
-      <SourceMenu {sources} path={currentPath} mounting={mountingDevice} {sourceError} onOpen={openSource} onChooseFolder={chooseFolder} onRetry={refreshSources} />
+      <SourceMenu {sources} path={currentPath} mounting={mountingDevice} {sourceError} onOpen={openSource} onChooseFolder={chooseFolder} onSetClock={() => settingClock = true} onRetry={refreshSources} />
     {:else}
       <span class="subtitle">360° media workspace</span>
     {/if}
@@ -763,9 +765,13 @@
       </main>
     </div>
   {:else if !launching}
-    <StartScreen {sources} mounting={mountingDevice} message={mountError || startMessage} {sourceError} onOpen={openSource} onChooseFolder={chooseFolder} onRetry={refreshSources} />
+    <StartScreen {sources} mounting={mountingDevice} message={mountError || startMessage} {sourceError} onOpen={openSource} onChooseFolder={chooseFolder} onSetClock={() => settingClock = true} onRetry={refreshSources} />
   {/if}
 </div>
+
+{#if settingClock}
+  <CameraClockDialog onClose={() => settingClock = false} />
+{/if}
 
 {#if exportEntries}
   <ExportDialog media={exportEntries} destination={exportDestination} deviceRemoved={exportDeviceRemoved} onDestinationChange={path => exportDestination = path} onClose={() => { exportEntries = null; void processLibraryMedia(); }} />

@@ -10,7 +10,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use time::{PrimitiveDateTime, macros::format_description};
+use time::{OffsetDateTime, PrimitiveDateTime, macros::format_description};
 
 pub const DEFAULT_ADDRESS: &str = "192.168.42.1:6666";
 
@@ -208,6 +208,23 @@ fn parse_web_time(response: &str) -> Option<i64> {
     let format = format_description!("[year]:[month]:[day] [hour]:[minute]:[second]");
     let time = PrimitiveDateTime::parse(value.get(..19)?, format).ok()?;
     Some(time.assume_utc().unix_timestamp())
+}
+
+/// Sets the clock to this computer's time and checks that the camera kept it.
+/// Returns the camera's new clock, or `None` if it does not report one.
+pub fn sync(address: SocketAddr, utc_offset: i32) -> Result<Option<Clock>> {
+    let mut camera = Camera::connect(address)?;
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    camera.set_clock(now, utc_offset)?;
+    let clock = camera.clock()?;
+    if let Some(clock) = clock {
+        ensure!(
+            (clock.unix_time - now).abs() <= 10
+                && clock.utc_offset.is_none_or(|offset| offset == utc_offset),
+            "the camera accepted the new time but did not keep it"
+        );
+    }
+    Ok(clock)
 }
 
 /// The `option_types` field that starts both the get and set messages.
