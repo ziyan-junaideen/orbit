@@ -49,5 +49,6 @@ retrying. Do not move an already published tag.
 
 Review the generated notes and add camera compatibility, installation
 instructions and known limitations. Verify the exact draft assets on Omarchy.
-Resolve the licence placeholder and include required notices before public
-distribution. The workflow does not sign packages or submit to the AUR.
+Verify that the source archive for the tag is accessible to everyone who
+receives the binaries. Check the packaged MPL 2.0 licence, source link and
+third-party notices. The workflow does not sign packages or submit to the AUR.

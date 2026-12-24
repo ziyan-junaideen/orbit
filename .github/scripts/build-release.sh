@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
 # Run only in the disposable Arch container with source and output mounts.
 set -euo pipefail
 [[ -f /input/PKGBUILD && -d /output && ( -e /.dockerenv || -e /run/.containerenv ) ]]

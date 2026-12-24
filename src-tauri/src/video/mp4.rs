@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Add Spatial Media V2 metadata to an FFmpeg-produced, non-fragmented MP4.
 //! The moov atom must follow the media data so chunk offsets remain valid.
 //! https://github.com/google/spatial-media/blob/master/docs/spherical-video-v2-rfc.md

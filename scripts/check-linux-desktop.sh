@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
 # Test the staged launcher and MIME registrations without touching user defaults.
 set -euo pipefail
 cd "$(dirname "$0")/.."

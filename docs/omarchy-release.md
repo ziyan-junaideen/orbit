@@ -58,7 +58,7 @@ its path in a native Wayland window. This check used staged GStreamer plugins.
    scaling, WebGL, camera mounting, playback with sound, seeking, export,
    cancellation and device removal. Verify upgrade and uninstall.
 3. Confirm package name availability and distribution rights for Orbit and
-   bundled assets. The audited revision has no top-level licence file.
+   bundled assets. Verify the packaged MPL licence and source location.
 4. Extend the Ubuntu CI checks with an Arch package build and installed
    package tests. Publish versioned artifacts and checksums before AUR submission.
 

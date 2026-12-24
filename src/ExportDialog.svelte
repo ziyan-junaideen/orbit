@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { Channel, invoke } from "@tauri-apps/api/core";

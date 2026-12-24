@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Shared calibrated video projection and initial gravity correction for the ONE.
 use std::{
     fs::File,

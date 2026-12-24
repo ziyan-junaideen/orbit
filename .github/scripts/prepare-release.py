@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Prepare makepkg inputs from the checked-out commit without changing the local recipe."""
 import argparse
 import hashlib

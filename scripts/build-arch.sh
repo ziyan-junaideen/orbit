@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
 # Build the pinned local snapshot without including uncommitted files.
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
 # Stage desktop resources in a package root. Cache updates belong to the package manager.
 set -euo pipefail
 root=${1:?Usage: install-linux-desktop.sh PACKAGE_ROOT}

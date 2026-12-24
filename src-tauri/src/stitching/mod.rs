@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Native stitching for the legacy Insta360 ONE dual-fisheye JPEG format.
 
 mod calibration;

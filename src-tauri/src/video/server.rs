@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Seekable media streaming for the webview. A random session URL grants read
 //! access only to the selected open file, including videos larger than RAM.
 use std::{

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Reference stitcher for legacy Insta360 ONE dual-fisheye INSP photos."""
 
 import argparse

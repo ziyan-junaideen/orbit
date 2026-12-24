@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use exif::{In, Tag};
 use image::{GenericImageView, ImageEncoder, Rgb, codecs::jpeg::JpegEncoder};

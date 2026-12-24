@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
 # Usage: check-arch-package.sh ORBIT_PACKAGE [TRUSTED_LOCAL_DEPENDENCY ...]
 # Exercise transactions against a copy of the host package database. Host
 # libraries remain available, so this complements a clean-machine test.
@@ -18,6 +19,10 @@ sandbox_pacman() {
 if (( $# )); then sandbox_pacman -U "$@"; fi
 sandbox_pacman -U "$package"
 sandbox_pacman -Qk orbit
+for notice in LICENSE THIRD_PARTY_NOTICES.md DEPENDENCIES.txt SOURCE.txt; do
+    test -s "$root/usr/share/licenses/orbit/$notice"
+done
+grep -q "Mozilla Public License Version 2.0" "$root/usr/share/licenses/orbit/LICENSE"
 sandbox_pacman -Qlq orbit > "$work/files"
 export XDG_DATA_HOME="$root/usr/share" XDG_CONFIG_HOME="$work/config"
 export LD_LIBRARY_PATH="$root/usr/lib"

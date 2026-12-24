@@ -1,6 +1,7 @@
 [package]
 name = "orbit"
 version = "0.1.0"
+license = "MPL-2.0"
 description = "A desktop workspace for 360-degree camera media"
 authors = ["Ziyan Junaideen"]
 edition = "2024"

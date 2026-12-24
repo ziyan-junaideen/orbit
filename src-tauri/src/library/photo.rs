@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use std::io::{Read, Seek};
 
 use anyhow::{Context, Result, ensure};

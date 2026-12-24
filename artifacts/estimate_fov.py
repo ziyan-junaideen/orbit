@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Score trial field-of-view values for a set of legacy INSP photos."""
 
 import argparse

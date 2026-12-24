@@ -115,3 +115,15 @@ npm run tauri build -- --no-bundle
 ```
 
 The UI uses Svelte and TypeScript, with Tauri connecting it to the Rust media browser and the stitching engine in `src-tauri/src/stitching/`. The converter in `artifacts/` is an independent reference implementation and is ready to try without building the desktop app.
+
+## Licence
+
+Orbit's source code is available under the [Mozilla Public License 2.0](LICENSE)
+(SPDX identifier `MPL-2.0`). This includes the desktop app, command-line tools,
+reference code and build scripts. Third-party code retains its own licences.
+See [third-party notices](THIRD_PARTY_NOTICES.md).
+
+For the source corresponding to a release, download the source archive from
+[Orbit releases](https://github.com/ziyan-junaideen/orbit/releases). Arch
+packages also identify their exact source commit in
+`/usr/share/licenses/orbit/SOURCE.txt`.

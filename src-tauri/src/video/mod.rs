@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 //! Legacy ONE INSV video probing, calibration, preview thumbnails and export.
 mod mp4;
 pub(crate) mod server;

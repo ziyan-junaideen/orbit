@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 export type VideoDetails = {
   dimensions: [number, number];
   captureDate: string | null;
