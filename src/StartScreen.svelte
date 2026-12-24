@@ -44,6 +44,9 @@
       <button class={["action", { prominent: !sources.length }]} onclick={onChooseFolder}>Open folder…</button>
       <button class="action" onclick={onSetClock}>Set camera clock…</button>
     </div>
+    {#if !sources.length}
+      <p class="hint">To set the clock, turn the camera on with USB unplugged. Orbit connects over the camera's Wi-Fi.</p>
+    {/if}
   </div>
 </main>
 
@@ -63,6 +66,7 @@
   strong { font-size: 15px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   small { color: #98a5b9; font-size: 12px; }
   .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 24px; }
+  .hint { margin-top: 14px; font-size: 12px; }
   .action { padding: 9px 16px; border: 1px solid #415068; border-radius: 5px; background: #242e3d; color: #d8dfe9; font-weight: 600; }
   .action:hover { background: #303e51; }
   .action.prominent { border-color: #a9c0ff; background: #a9c0ff; color: #152344; }
