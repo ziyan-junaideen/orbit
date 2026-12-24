@@ -228,6 +228,28 @@ impl Drop for Process {
     }
 }
 
+fn has_x264(encoders: &str) -> bool {
+    encoders
+        .lines()
+        .any(|line| line.split_whitespace().nth(1) == Some("libx264"))
+}
+
+fn check_video_encoder() -> Result<()> {
+    let output = Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .context("Cannot run FFmpeg. Install FFmpeg with libx264 support to export video.")?;
+    ensure!(
+        output.status.success(),
+        "FFmpeg could not list its encoders."
+    );
+    ensure!(
+        has_x264(&String::from_utf8_lossy(&output.stdout)),
+        "Video export requires FFmpeg with the libx264 encoder. Install an FFmpeg build with libx264 support."
+    );
+    Ok(())
+}
+
 pub fn export_insv(
     input: &Path,
     output: &Path,
@@ -275,6 +297,7 @@ pub(crate) fn export_insv_cancellable(
     );
     let width = options.width.unwrap_or(details.dimensions.0);
     let height = width / 2;
+    check_video_encoder()?;
     let projector = VideoProjector::new(geometry, width, cancelled)?;
     progress(0.0);
     check_cancelled(cancelled)?;
@@ -423,6 +446,14 @@ pub(crate) fn export_insv_cancellable(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn requires_the_exact_x264_encoder() {
+        assert!(has_x264(" V....D libx264 H.264 encoder"));
+        assert!(!has_x264(
+            " V....D libx264rgb RGB encoder\n V....D h264_nvenc H.264"
+        ));
+    }
 
     #[test]
     fn exports_a_synthetic_clip_with_audio_and_spherical_metadata() {

@@ -1,5 +1,8 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
+  import { version } from "../package.json";
+  import licenseText from "../LICENSE?raw";
+  import notices from "../THIRD_PARTY_NOTICES.md?raw";
   import { onMount } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { invoke } from "@tauri-apps/api/core";
@@ -7,6 +10,8 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import ExportDialog from "./ExportDialog.svelte";
   import { formatDuration, type VideoDetails } from "./video";
+
+  let about: HTMLDialogElement;
 
   type Source = { id: string; name: string; mountPath: string | null; browsePath: string | null; devicePath: string | null };
   type MediaDetails = { dimensions: [number, number]; captureDate: string | null; duration?: number; frameRate?: number };
@@ -415,12 +420,29 @@
   <title>Orbit — 360° media</title>
 </svelte:head>
 <svelte:window onkeydown={(event) => {
-  if (event.key === "Escape" && expanded && !exportEntries) expanded = false;
+  if (event.key === "Escape" && !about.open && expanded && !exportEntries) expanded = false;
 }} />
+
+<dialog bind:this={about} aria-labelledby="about-title">
+  <h2 id="about-title">Orbit {version}</h2>
+  <p>360° media workspace by Ziyan Junaideen</p>
+  <p>Source code · github.com/ziyan-junaideen/orbit</p>
+  <details>
+    <summary>Mozilla Public License 2.0</summary>
+    <pre>{licenseText}</pre>
+  </details>
+  <details>
+    <summary>Third-party notices</summary>
+    <pre>{notices}</pre>
+  </details>
+  <form method="dialog"><button class="secondary">Close</button></form>
+</dialog>
 
 <div class="app">
   <header class="toolbar">
-    <div class="brand"><img src="/favicon.png" alt="" /> <span>Orbit</span></div>
+    <button class="brand" aria-label="About Orbit" title="About Orbit" onclick={() => about.showModal()}>
+      <img src="/favicon.png" alt="" /> <span>Orbit</span>
+    </button>
     <span class="subtitle">360° media workspace</span>
     <button class="secondary" onclick={chooseFolder}>Open folder</button>
     <button class="primary" disabled={!exportable.length || loadingFolder} onclick={() => { exportDeviceRemoved = false; exportEntries = [...exportable]; }}>{checkedEntries.length ? `Export ${checkedEntries.length} selected` : exportable.length ? selected?.kind === "insv" ? "Export video" : "Export photo" : "Export"}</button>
@@ -607,7 +629,14 @@
   :global(button:disabled) { cursor: default; opacity: .45; }
   .app { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
   .toolbar { display: flex; align-items: center; gap: 14px; height: 58px; flex-shrink: 0; padding: 0 20px; background: #171c24; border-bottom: 1px solid #303844; }
-  .brand { display: flex; align-items: center; gap: 9px; font-size: 20px; font-weight: 700; letter-spacing: -.04em; }
+  dialog { width: min(550px, 85vw); color: #e0e5ef; background: #1b2029; border: 1px solid #415068; border-radius: 10px; padding: 22px; }
+  dialog::backdrop { background: #080b12b8; }
+  dialog h2 { margin: 0; font-size: 22px; }
+  dialog p { user-select: text; }
+  dialog summary { color: #a9c0ff; cursor: pointer; padding: 6px 0; }
+  dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28vh; overflow: auto; font: 13px/1.5 monospace; user-select: text; }
+  dialog form { text-align: right; margin-top: 16px; }
+  .brand { background: transparent; border: 0; padding: 0; display: flex; align-items: center; gap: 9px; font-size: 20px; font-weight: 700; letter-spacing: -.04em; }
   .brand img { width: 30px; height: 30px; }
   .subtitle { color: #a0aabb; margin-right: auto; }
   .primary { border: 0; border-radius: 5px; background: #a9c0ff; color: #152344; font-weight: 650; padding: 9px 16px; }
