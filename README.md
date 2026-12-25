@@ -30,6 +30,7 @@ This build requires OpenCV 5.1. If Pacman reports an incompatible version, use t
 - Browse local folders with lazily loaded photo and video thumbnails, dimensions, capture dates, video durations, filename search, media-type filters and name/date/size sorting.
 - Decode INSP and JPEG photos on a background Rust thread and show their original image and dimensions.
 - Automatically stitch an INSP into a 3072 × 1536 interactive panorama. View complete JPEG photo spheres directly using their GPano metadata.
+- Frame part of a photo in the 360° preview and save it as a normal 16:9, 1:1 or 9:16 JPEG that anyone can open.
 - Export single or multiple original Insta360 ONE INSP photos into full-resolution JPEG photo spheres, with background processing, cancellation, per-photo results and safe retries. The native command-line tool uses the same processing engine.
 - Play supported INSV clips interactively in 360° or as the original dual-fisheye video, with seeking and audio. Export full-resolution spherical MP4s with capture timestamps and progress.
 
@@ -86,6 +87,12 @@ Select an INSP photo in the library to open a stitched 360° preview, and press 
 Switch between **360°**, **Flat** and **Original** to inspect the spherical image, the stitched equirectangular panorama and the source dual-fisheye photograph. The **Expand** button gives the preview the full application workspace. Press Escape or select **Library** to restore the media browser. The information button below the preview shows the file's dimensions, capture date and location.
 
 Preview stitching runs on a background Rust thread. Rapid selection changes retain only the latest pending request, and switching preview modes reuses the result already rendered for the selected photo. Three.js renders the panorama locally using WebGL.
+
+## Saving a flat photo
+
+Select **Save view…** in the 360° preview of an INSP photo or JPEG photo sphere. Choose **16:9**, **1:1** or **9:16**, then look around and zoom until the frame shows the photo you want. **Save photo** saves what is inside the frame, and asks for a folder the first time. Press Escape or select **Close** to leave the frame.
+
+Orbit renders the photo from the full-resolution original, not from the preview. The size shown beside the buttons follows the detail in the original, so zooming in gives a smaller photo instead of an enlarged one. Views are named after the original, such as `photo-view-1.jpg` and `photo-view-2.jpg`, and never replace existing files. They keep the capture EXIF and leave out the Photo Sphere XMP, so other apps show them as ordinary photos.
 
 ## Exporting photos
 

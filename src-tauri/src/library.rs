@@ -2,12 +2,15 @@
 mod photo;
 
 use std::fs::{self, File};
-use std::io::BufReader;
+use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use anyhow::{Context, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{DynamicImage, ImageDecoder, ImageReader, codecs::jpeg::JpegEncoder};
+use image::{
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage, codecs::jpeg::JpegEncoder,
+};
 use serde::Serialize;
 
 use crate::capture_time;
@@ -275,6 +278,25 @@ pub fn photo_preview(path: PathBuf) -> Result<Preview, String> {
     encode_preview(&preview, width, height, is_panorama)
 }
 
+/// Decode a JPEG photo sphere at full resolution with its color profile.
+pub(crate) fn decode_photo_sphere(source: &[u8]) -> anyhow::Result<(RgbImage, Option<Vec<u8>>)> {
+    let mut decoder = ImageReader::with_format(Cursor::new(source), ImageFormat::Jpeg)
+        .into_decoder()
+        .context("Could not read the JPEG photo")?;
+    let (width, height) = decoder.dimensions();
+    ensure!(
+        decoder
+            .xmp_metadata()
+            .ok()
+            .flatten()
+            .is_some_and(|xmp| is_full_panorama(&xmp, width, height)),
+        "This JPEG is not a complete photo sphere"
+    );
+    let profile = decoder.icc_profile().ok().flatten();
+    let image = DynamicImage::from_decoder(decoder).context("Could not decode the JPEG photo")?;
+    Ok((image.into_rgb8(), profile))
+}
+
 pub fn photo_metadata(path: PathBuf) -> Result<PhotoDetails, String> {
     if !matches!(media_kind(&path), Some(MediaKind::Insp | MediaKind::Jpeg)) {
         return Err("Select an INSP or JPEG photo to read its metadata.".to_owned());
@@ -435,7 +457,7 @@ mod tests {
         }
     }
 
-    use image::{ImageFormat, Rgb, RgbImage};
+    use image::Rgb;
 
     #[test]
     fn browser_filters_media_and_decodes_insp_by_content() {

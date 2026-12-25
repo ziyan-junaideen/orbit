@@ -188,6 +188,7 @@ pub fn run() {
             open_video,
             close_video,
             export::export_batch,
+            export::save_view,
             export::cancel_export
         ])
         .run(tauri::generate_context!())

@@ -7,21 +7,43 @@
   } from "three";
 
   import type { VideoGeometry } from "./video";
+  import { aspects, outputSize, type Aspect, type FlatView } from "./view";
 
-  let { url = "", name, video, geometry: videoGeometry }: {
+  let { url = "", name, video, geometry: videoGeometry, sourceWidth, destination = "", saving = false, onSave, onChooseDestination }: {
     url?: string;
     name: string;
     video?: HTMLVideoElement;
     geometry?: VideoGeometry;
+    /** Width of the full-resolution panorama that views are saved from. */
+    sourceWidth?: number;
+    destination?: string;
+    saving?: boolean;
+    /** Offers to frame a view and save it as a flat photo. */
+    onSave?: (view: FlatView) => void;
+    onChooseDestination?: () => void;
   } = $props();
 
   const defaultFov = 70;
   const minFov = 25;
   const maxFov = 100;
+  const frameMargin = 16;
+  const radians = Math.PI / 180;
   let canvas: HTMLCanvasElement;
   let yaw = 0;
   let pitch = 0;
+  // Vertical field of view of the frame while framing a photo, or else of the
+  // whole canvas. Resizing the window therefore never changes a framed photo.
   let fov = $state(defaultFov);
+  let aspect = $state<Aspect | null>(null);
+  let size = $state({ width: 1, height: 1 });
+  const frame = $derived.by(() => {
+    if (!aspect) return null;
+    const ratio = aspects[aspect];
+    const width = Math.max(1, Math.min(size.width - 2 * frameMargin, (size.height - 2 * frameMargin) * ratio));
+    return { width, height: width / ratio };
+  });
+  const viewHeight = $derived(frame?.height ?? size.height);
+  const output = $derived(aspect && sourceWidth ? outputSize(sourceWidth, fov, aspect) : null);
   const pointers = new Map<number, { x: number; y: number }>();
   let dragging = $state(false);
   let loading = $state(true);
@@ -37,6 +59,23 @@
   function zoom(delta: number) {
     fov = Math.max(minFov, Math.min(maxFov, fov + delta));
     redraw();
+  }
+
+  // Keep the scene in place while the frame around it changes shape.
+  function setAspect(next: Aspect | null) {
+    const scale = Math.tan(fov * radians / 2) / viewHeight;
+    aspect = next;
+    fov = Math.max(minFov, Math.min(maxFov, 2 * Math.atan(scale * viewHeight) / radians));
+    redraw();
+  }
+
+  function toggleFrame(next: Aspect | null) {
+    setAspect(next);
+    canvas.focus({ preventScroll: true });
+  }
+
+  function save() {
+    if (aspect) onSave?.({ yaw, pitch, fov, aspect });
   }
 
   function reset() {
@@ -63,7 +102,7 @@
       const after = Math.hypot(event.clientX - other.x, event.clientY - other.y);
       if (before > 0 && after > 0) zoom(fov * (before / after - 1));
     } else {
-      const degreesPerPixel = fov / Math.max(1, canvas.clientHeight);
+      const degreesPerPixel = fov / viewHeight;
       look((previous.x - event.clientX) * degreesPerPixel, (event.clientY - previous.y) * degreesPerPixel);
     }
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -93,6 +132,10 @@
       case "=": zoom(-8); break;
       case "-": zoom(8); break;
       case "Home": reset(); break;
+      case "Escape":
+        if (!aspect) return;
+        toggleFrame(null);
+        break;
       default: return;
     }
     event.preventDefault();
@@ -202,7 +245,7 @@
         -Math.cos(elevation) * Math.cos(azimuth),
       );
       camera.lookAt(direction);
-      camera.fov = fov;
+      camera.fov = 2 * Math.atan(Math.tan(fov * radians / 2) * size.height / viewHeight) / radians;
       camera.updateProjectionMatrix();
       if (video && videoCanvas && videoContext && videoTexture &&
           video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
@@ -235,6 +278,9 @@
       if (disposed || !(material instanceof MeshBasicMaterial)) return;
       loaded.colorSpace = SRGBColorSpace;
       loaded.wrapS = RepeatWrapping;
+      // The panorama is stretched sideways near the poles. Without this, they
+      // look smeared compared with a saved photo.
+      loaded.anisotropy = renderer.capabilities.getMaxAnisotropy();
       material.map = loaded;
       material.needsUpdate = true;
       textureReady = true;
@@ -255,6 +301,7 @@
     function resize() {
       const width = Math.max(1, canvas.clientWidth);
       const height = Math.max(1, canvas.clientHeight);
+      size = { width, height };
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
       // Resizing clears the canvas. Draw before it is painted to avoid
@@ -295,40 +342,84 @@
   });
 </script>
 
+{#snippet zoomControls()}
+  <button onclick={() => zoom(10)} disabled={fov >= maxFov} aria-label="Zoom out" title="Zoom out">−</button>
+  <button onclick={() => zoom(-10)} disabled={fov <= minFov} aria-label="Zoom in" title="Zoom in">+</button>
+  <button class="reset" onclick={reset} title="Reset view (Home)">Reset view</button>
+{/snippet}
+
 <div class="panorama">
-  <canvas
-    bind:this={canvas}
-    class={{ dragging }}
-    tabindex="0"
-    aria-label={`Interactive 360-degree preview of ${name}. Drag or use arrow keys to look around. Scroll or pinch to zoom.`}
-    onpointerdown={startDrag}
-    onpointermove={moveDrag}
-    onpointerup={endDrag}
-    onpointercancel={endDrag}
-    onlostpointercapture={endDrag}
-    onkeydown={keydown}
-  ></canvas>
-  {#if loading || error}
-    <div class="message" role={error ? "alert" : "status"}>{error || "Loading 360° viewer…"}</div>
-  {:else}
-    <div class="controls" aria-label="360-degree view controls">
-      <button onclick={() => zoom(10)} disabled={fov >= maxFov} aria-label="Zoom out" title="Zoom out">−</button>
-      <button onclick={() => zoom(-10)} disabled={fov <= minFov} aria-label="Zoom in" title="Zoom in">+</button>
-      <button class="reset" onclick={reset} title="Reset view (Home)">Reset view</button>
+  <div class="stage">
+    <canvas
+      bind:this={canvas}
+      class={{ dragging }}
+      tabindex="0"
+      aria-label={`Interactive 360-degree preview of ${name}. Drag or use arrow keys to look around. Scroll or pinch to zoom.`}
+      onpointerdown={startDrag}
+      onpointermove={moveDrag}
+      onpointerup={endDrag}
+      onpointercancel={endDrag}
+      onlostpointercapture={endDrag}
+      onkeydown={keydown}
+    ></canvas>
+    {#if loading || error}
+      <div class="message" role={error ? "alert" : "status"}>{error || "Loading 360° viewer…"}</div>
+    {:else if frame}
+      <div class="frame" style:width={`${frame.width}px`} style:height={`${frame.height}px`}></div>
+    {:else}
+      <div class="controls overlay" role="group" aria-label="360-degree view controls">
+        {@render zoomControls()}
+        {#if onSave}<button class="reset" onclick={() => toggleFrame("16:9")} title="Frame this view and save it as a flat photo">Save view…</button>{/if}
+      </div>
+      <div class="hint">Drag to look around · Scroll to zoom</div>
+    {/if}
+  </div>
+  {#if frame && !loading && !error}
+    <div class="framing" role="group" aria-label="Save this view as a flat photo">
+      <div class="controls" role="group" aria-label="Photo shape">
+        {#each Object.keys(aspects) as Aspect[] as shape (shape)}
+          <button class={["reset", { active: aspect === shape }]} aria-pressed={aspect === shape} onclick={() => setAspect(shape)}>{shape}</button>
+        {/each}
+      </div>
+      <div class="controls" role="group" aria-label="360-degree view controls">{@render zoomControls()}</div>
+      <div class="output">
+        {#if output}<span title="Zoom out for a larger photo. The size follows the detail in the original.">{output[0]} × {output[1]} px</span>{/if}
+        <button class="folder" disabled={saving} title={destination ? `Saving to ${destination}` : "Choose where to save"} onclick={onChooseDestination}>{destination ? destination.split("/").pop() || destination : "Choose folder…"}</button>
+      </div>
+      <div class="actions">
+        <button class="secondary" onclick={() => toggleFrame(null)}>Close</button>
+        <button class="primary" disabled={saving} onclick={save}>{saving ? "Saving…" : "Save photo"}</button>
+      </div>
     </div>
-    <div class="hint">Drag to look around · Scroll to zoom</div>
   {/if}
 </div>
 
 <style>
-  .panorama { position: relative; width: 100%; height: 100%; min-height: 0; overflow: hidden; background: #0c1016; }
+  .panorama { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; background: #0c1016; }
+  .stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
   canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; outline: none; }
   canvas.dragging { cursor: grabbing; }
   canvas:focus-visible { outline: 2px solid #a9c0ff; outline-offset: -2px; }
   .message { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; color: #b0bbcc; background: #11151b; }
-  .controls { position: absolute; display: flex; bottom: 38px; left: 50%; transform: translateX(-50%); border: 1px solid #536075; border-radius: 7px; background: #141b26ed; overflow: hidden; box-shadow: 0 2px 10px #0005; white-space: nowrap; }
+  /* The outline and shade sit outside the frame, so everything inside it is saved. */
+  .frame { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); outline: 1px solid #e6ebf4; box-shadow: 0 0 0 9999px #080b12a6; pointer-events: none; }
+  .controls { display: flex; border: 1px solid #536075; border-radius: 7px; background: #141b26ed; overflow: hidden; white-space: nowrap; }
+  .overlay { position: absolute; bottom: 38px; left: 50%; transform: translateX(-50%); box-shadow: 0 2px 10px #0005; }
   .controls button { border: 0; border-right: 1px solid #536075; min-width: 42px; height: 40px; background: transparent; font-size: 22px; color: #e0e5ef; }
   .controls button:hover:not(:disabled) { background: #35445b; }
-  .controls .reset { border: 0; padding: 0 14px; font-size: 12px; font-weight: 600; }
+  .controls .reset { padding: 0 14px; font-size: 12px; font-weight: 600; }
+  .controls button:last-child { border-right: 0; }
+  .controls button.active { background: #384c70; color: #e1ebff; }
+  .framing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-top: 1px solid #303844; background: #171c24; font-size: 12px; }
+  .framing .controls button { height: 34px; }
+  .output { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 110px; color: #b9c5d8; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .folder { max-width: 100%; padding: 0; border: 0; background: transparent; color: #9db7ff; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+  .folder:hover:not(:disabled) { text-decoration: underline; }
+  .actions { display: flex; gap: 8px; margin-left: auto; }
+  .secondary, .primary { padding: 8px 14px; border-radius: 5px; font-weight: 600; white-space: nowrap; }
+  .secondary { background: #242e3d; border: 1px solid #415068; color: #d8dfe9; }
+  .secondary:hover { background: #303e51; }
+  .primary { background: #a9c0ff; border: 1px solid #a9c0ff; color: #152344; }
+  .primary:hover:not(:disabled) { background: #c2d1ff; }
   .hint { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); color: #e6ebf4; text-shadow: 0 1px 3px #000; font-size: 11px; white-space: nowrap; pointer-events: none; }
 </style>

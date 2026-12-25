@@ -15,6 +15,7 @@
   import StartScreen from "./StartScreen.svelte";
   import { withinMount, type Source } from "./sources";
   import { formatDuration, type VideoDetails } from "./video";
+  import type { FlatView, SavedView } from "./view";
 
   let about: HTMLDialogElement;
 
@@ -55,6 +56,9 @@
   let settingClock = $state(false);
   let exportDestination = $state("");
   let exportDeviceRemoved = $state(false);
+  let savingView = $state(false);
+  let savedView = $state<SavedView | null>(null);
+  let saveViewError = $state("");
   let original = $state<Preview | null>(null);
   let panorama = $state<Preview | null>(null);
   let viewMode = $state<ViewMode>("original");
@@ -152,6 +156,31 @@
   function startExport(entries: Entry[]) {
     exportDeviceRemoved = false;
     exportEntries = [...entries];
+  }
+
+  async function chooseExportDestination() {
+    try {
+      const path = await open({ directory: true, multiple: false, title: "Choose export folder", defaultPath: exportDestination || undefined });
+      if (typeof path === "string") exportDestination = path;
+    } catch (error) {
+      saveViewError = String(error);
+    }
+  }
+
+  // Saving continues while browsing, so its result is shown above the library.
+  async function saveView(path: string, view: FlatView) {
+    if (savingView) return;
+    savingView = true;
+    saveViewError = "";
+    try {
+      if (!exportDestination) await chooseExportDestination();
+      if (exportDestination) savedView = await invoke<SavedView>("save_view", { input: path, destination: exportDestination, view });
+    } catch (error) {
+      savedView = null;
+      saveViewError = `Could not save the view: ${error}`;
+    } finally {
+      savingView = false;
+    }
   }
 
   function announceSources(next: Source[]) {
@@ -314,7 +343,7 @@
 
   function keydown(event: KeyboardEvent) {
     if (about.open || exportEntries || settingClock) return;
-    if (event.key === "Escape" && expanded) expanded = false;
+    if (event.key === "Escape" && expanded && !event.defaultPrevented) expanded = false;
     // Up and down move by a row of tiles while the grid is visible.
     const row = gridView && !expanded && itemsElement ? getComputedStyle(itemsElement).gridTemplateColumns.split(" ").length : 1;
     const step = event.key === "ArrowDown" ? row : event.key === "ArrowUp" ? -row
@@ -592,6 +621,17 @@
         <button class="text-button" onclick={() => announcedSources.delete(newSource.id)}>Dismiss</button>
       </div>
     {/if}
+    {#if saveViewError}
+      <div class="notice-bar failed" role="alert">
+        <span>{saveViewError}</span>
+        <button class="text-button" onclick={() => saveViewError = ""}>Dismiss</button>
+      </div>
+    {:else if savedView}
+      <div class="notice-bar" role="status">
+        <span title={savedView.output}>Saved <strong>{savedView.output.split("/").pop()}</strong> · {savedView.width} × {savedView.height} px</span>
+        <button class="text-button" onclick={() => savedView = null}>Dismiss</button>
+      </div>
+    {/if}
     <div class={["workspace", { expanded }]} style:--library-width={`${libraryWidth}px`} style:--library-min={`${minLibraryWidth}px`} style:--viewer-min={`${minViewerWidth}px`}>
       <section class="browser" aria-label="Media browser" bind:this={libraryElement}>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -674,7 +714,7 @@
           <div class="selection-bar">
             <span>{checkedEntries.length > checkedShownCount ? `${checkedEntries.length - checkedShownCount} hidden by filters` : ""}</span>
             <button class="text-button" onclick={() => checkedPaths.clear()}>Clear</button>
-            <button class="primary" disabled={loadingFolder} onclick={() => startExport(checkedEntries)}>Export {checkedEntries.length} selected</button>
+            <button class="primary" disabled={loadingFolder || savingView} onclick={() => startExport(checkedEntries)}>Export {checkedEntries.length} selected</button>
           </div>
         {/if}
       </section>
@@ -698,7 +738,7 @@
               <button class="text-button expand" aria-pressed={expanded} title={expanded ? "Restore library (Esc)" : "Expand preview"} onclick={() => expanded = !expanded}>{expanded ? "Library" : "Expand"}</button>
             {/if}
             {#if selected?.kind === "insp" || selected?.kind === "insv"}
-              <button class={checkedEntries.length ? "secondary" : "primary"} title={`Export ${selected.name}`} onclick={() => selected && startExport([selected])}>Export this {selected.kind === "insv" ? "video" : "photo"}</button>
+              <button class={checkedEntries.length ? "secondary" : "primary"} title={`Export ${selected.name}`} disabled={savingView} onclick={() => selected && startExport([selected])}>Export this {selected.kind === "insv" ? "video" : "photo"}</button>
             {/if}
           </div>
         </div>
@@ -717,7 +757,7 @@
                 {#await import("./PanoramaViewer.svelte")}
                   <div class="empty" role="status"><p>Loading 360° viewer…</p></div>
                 {:then { default: PanoramaViewer }}
-                  <PanoramaViewer url={preview.url} name={selected.name} />
+                  <PanoramaViewer url={preview.url} name={selected.name} sourceWidth={selected.dimensions?.[0] ?? original?.width} destination={exportDestination} saving={savingView} onSave={view => selected && saveView(selected.path, view)} onChooseDestination={chooseExportDestination} />
                 {:catch}
                   <div class="empty"><p class="error" role="alert">Could not load the 360° viewer.</p><button class="text-button" onclick={() => changeView("flat")}>View flat panorama</button></div>
                 {/await}

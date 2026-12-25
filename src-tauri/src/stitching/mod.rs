@@ -2,10 +2,13 @@
 //! Native stitching for the legacy Insta360 ONE dual-fisheye JPEG format.
 
 mod calibration;
+mod flat;
 mod metadata;
 mod orientation;
 mod projection;
 mod video;
+pub(crate) use flat::FlatView;
+pub(crate) use metadata::write_view;
 pub(crate) use video::{VideoGeometry, VideoProjector};
 
 use std::{
@@ -67,7 +70,7 @@ pub(crate) fn check_cancelled(cancelled: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
-fn stitch_bytes_cancellable(
+pub(crate) fn stitch_bytes_cancellable(
     source: &[u8],
     options: StitchOptions,
     cancelled: &AtomicBool,
@@ -183,7 +186,7 @@ pub(crate) fn export_insp_cancellable(
     let source = fs::read(input).with_context(|| format!("Could not read {}", input.display()))?;
     let panorama = stitch_bytes_cancellable(&source, options, cancelled)?;
     check_cancelled(cancelled)?;
-    metadata::write_jpeg(&source, &panorama, output, modified, cancelled)?;
+    metadata::write_panorama(&source, &panorama, output, modified, cancelled)?;
     Ok(panorama.dimensions())
 }
 
