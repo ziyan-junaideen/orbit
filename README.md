@@ -30,6 +30,7 @@ This build requires OpenCV 5.1. If Pacman reports an incompatible version, use t
 - Browse local folders with lazily loaded photo and video thumbnails, dimensions, capture dates, video durations, filename search, media-type filters and name/date/size sorting.
 - Decode INSP and JPEG photos on a background Rust thread and show their original image and dimensions.
 - Automatically stitch an INSP into a 3072 × 1536 interactive panorama. View complete JPEG photo spheres directly using their GPano metadata.
+- Choose the front of an INSP panorama and correct its tilt and roll. Previews and exports use the same correction.
 - Frame part of a photo in the 360° preview and save it as a normal 16:9, 1:1 or 9:16 JPEG that anyone can open.
 - Export single or multiple original Insta360 ONE INSP photos into full-resolution JPEG photo spheres, with background processing, cancellation, per-photo results and safe retries. The native command-line tool uses the same processing engine.
 - Play supported INSV clips interactively in 360° or as the original dual-fisheye video, with seeking and audio. Export full-resolution spherical MP4s with capture timestamps and progress.
@@ -88,6 +89,18 @@ Switch between **360°**, **Flat** and **Original** to inspect the spherical ima
 
 Preview stitching runs on a background Rust thread. Rapid selection changes retain only the latest pending request, and switching preview modes reuses the result already rendered for the selected photo. Three.js renders the panorama locally using WebGL.
 
+## Setting the front and horizon
+
+A panorama faces the direction of the camera's right lens, and its automatic horizon can be slightly off if the camera moved. Select **Front & horizon…** in the 360° preview of an INSP photo to change both:
+
+- Look towards the new front and select **Use this view as front**. It becomes the centre of the panorama.
+- Move **Tilt** and **Roll** until the horizon follows the horizontal line. Both act around the front. Enter an angle for large changes, such as a photo taken sideways.
+- **Reset correction** returns to the automatic front and horizon.
+
+The 360° and flat previews, saved views and exports all use the correction. Exports contain corrected pixels, so they look the same in every viewer. In a batch export, each photo keeps its own correction.
+
+Orbit remembers corrections on this computer by filename and size, so they also apply to copies of a photo in other folders. Originals are never changed. Videos and JPEG photo spheres can't be corrected.
+
 ## Saving a flat photo
 
 Select **Save view…** in the 360° preview of an INSP photo or JPEG photo sphere. Choose **16:9**, **1:1** or **9:16**, then look around and zoom until the frame shows the photo you want. **Save photo** saves what is inside the frame, and asks for a folder the first time. Press Escape or select **Close** to leave the frame.
@@ -98,7 +111,7 @@ Orbit renders the photo from the full-resolution original, not from the preview.
 
 Preview an INSP and select **Export this photo**, or use the checkboxes in the library to select multiple INSP files and choose **Export _N_ selected** in the bar below the library. **Export this photo** always exports the previewed photo, regardless of the checkboxes. The selection checkbox selects every exportable INSP or INSV in the current unfiltered folder. Then pick a destination folder using the native folder dialog.
 
-Orbit exports each selected photo at its original resolution and automatically levels its horizon. The output uses the original filename with a `.jpg` extension, retaining capture EXIF and Photo Sphere XMP for interactive viewers such as Google Photos. Existing destination files are protected.
+Orbit exports each selected photo at its original resolution and automatically levels its horizon, with any [front and horizon correction](#setting-the-front-and-horizon) you made. The output uses the original filename with a `.jpg` extension, retaining capture EXIF and Photo Sphere XMP for interactive viewers such as Google Photos. Existing destination files are protected.
 
 The export dialog shows the current photo, progress and individual results. **Cancel export** stops processing at the next available cancellation checkpoint. Completed JPEGs remain available, and cancelled or failed photos can be retried from the dialog. Choose a different destination if a filename already exists there.
 
@@ -127,7 +140,7 @@ cargo run --release --manifest-path src-tauri/Cargo.toml --bin orbit-stitch -- p
 
 The engine reads the camera's legacy lens calibration, remaps both fisheye views onto a 2:1 equirectangular panorama, and corrects and blends their overlap with bidirectional DIS optical flow. It automatically levels each panorama using the accelerometer sample in the original ONE's EXIF MakerNote. It produces a full-resolution JPEG with Photo Sphere XMP metadata and capture EXIF, and protects existing files.
 
-Use `--width 1600` for a smaller panorama, `--no-flow` to compare projections without optical flow, `--no-level` to preserve the camera's captured tilt, or `--fov 202` to tune the effective lens field of view. The current lens model targets the original Insta360 ONE, with possible seam artifacts on nearby objects. Photos without a valid accelerometer reading retain their captured orientation, and camera motion at the moment of capture can reduce leveling accuracy.
+Use `--width 1600` for a smaller panorama, `--no-flow` to compare projections without optical flow, `--no-level` to preserve the camera's captured tilt, or `--fov 202` to tune the effective lens field of view. Add `--heading`, `--tilt` and `--roll` in degrees to change the front and horizon. The command does not use corrections made in the app. The current lens model targets the original Insta360 ONE, with possible seam artifacts on nearby objects. Photos without a valid accelerometer reading retain their captured orientation, and camera motion at the moment of capture can reduce leveling accuracy.
 
 ## Development
 

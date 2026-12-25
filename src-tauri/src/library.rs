@@ -14,7 +14,7 @@ use image::{
 use serde::Serialize;
 
 use crate::capture_time;
-use crate::stitching::{StitchOptions, stitch_embedded_thumbnail, stitch_insp};
+use crate::stitching::{Correction, StitchOptions, stitch_embedded_thumbnail, stitch_insp};
 use photo::JpegHeader;
 
 const PANORAMA_PREVIEW_WIDTH: u32 = 3072;
@@ -410,7 +410,7 @@ pub fn photo_thumbnail(path: PathBuf) -> Result<Thumbnail, String> {
     encode_thumbnail(&image.thumbnail(THUMBNAIL_WIDTH, THUMBNAIL_WIDTH), details)
 }
 
-pub fn panorama_preview(path: PathBuf) -> Result<Preview, String> {
+pub fn panorama_preview(path: PathBuf, correction: Correction) -> Result<Preview, String> {
     if media_kind(&path) != Some(MediaKind::Insp) {
         return Err("Select an INSP photo to stitch.".to_owned());
     }
@@ -418,6 +418,7 @@ pub fn panorama_preview(path: PathBuf) -> Result<Preview, String> {
         &path,
         StitchOptions {
             width: Some(PANORAMA_PREVIEW_WIDTH),
+            correction,
             ..Default::default()
         },
     )
@@ -618,7 +619,7 @@ mod tests {
         let thumbnail = photo_thumbnail(PathBuf::from(&photo.path)).unwrap();
         assert!(thumbnail.url.starts_with("data:image/jpeg;base64,"));
         println!("Camera thumbnail generated in {:.2?}", start.elapsed());
-        let panorama = panorama_preview(PathBuf::from(&photo.path)).unwrap();
+        let panorama = panorama_preview(PathBuf::from(&photo.path), Correction::default()).unwrap();
         assert!(panorama.is_panorama);
         assert_eq!((panorama.width, panorama.height), (3072, 1536));
         assert!(panorama.url.starts_with("data:image/jpeg;base64,"));

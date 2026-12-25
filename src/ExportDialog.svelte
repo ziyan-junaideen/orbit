@@ -4,7 +4,9 @@
   import { Channel, invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
 
-  type Media = { name: string; path: string; kind: string };
+  import type { Correction } from "./correction";
+
+  type Media = { name: string; path: string; kind: string; correction: Correction | null };
   type ExportResult =
     | { status: "exported"; output: string; width: number; height: number }
     | { status: "failed"; error: string }
@@ -95,7 +97,7 @@
     };
     try {
       const results = await invoke<ExportResult[]>("export_batch", {
-        inputs: pending.map(item => item.path),
+        inputs: pending.map(({ path, correction }) => ({ path, correction })),
         destination: folder,
         onUpdate,
       });

@@ -9,6 +9,7 @@ mod projection;
 mod video;
 pub(crate) use flat::FlatView;
 pub(crate) use metadata::write_view;
+pub use orientation::Correction;
 pub(crate) use video::{VideoGeometry, VideoProjector};
 
 use std::{
@@ -35,6 +36,8 @@ pub struct StitchOptions {
     pub optical_flow: bool,
     /// Level the panorama using the photo's shutter-time accelerometer sample.
     pub level_horizon: bool,
+    /// Manual front and horizon, applied on top of automatic levelling.
+    pub correction: Correction,
 }
 
 impl Default for StitchOptions {
@@ -44,6 +47,7 @@ impl Default for StitchOptions {
             fov: 202.0,
             optical_flow: true,
             level_horizon: true,
+            correction: Correction::default(),
         }
     }
 }
@@ -86,6 +90,7 @@ pub(crate) fn stitch_bytes_cancellable(
         (185.0..=220.0).contains(&options.fov),
         "Effective FOV must be between 185 and 220 degrees"
     );
+    options.correction.validate()?;
     let reader = ImageReader::with_format(Cursor::new(source), ImageFormat::Jpeg);
     // Check the JPEG header before allocating its decoded pixel buffer.
     let dimensions = ImageReader::with_format(Cursor::new(source), ImageFormat::Jpeg)
@@ -103,7 +108,8 @@ pub(crate) fn stitch_bytes_cancellable(
         HorizonFrame::read(source).unwrap_or_default()
     } else {
         HorizonFrame::default()
-    };
+    }
+    .corrected(options.correction);
     projection::render(
         &image,
         calibration,

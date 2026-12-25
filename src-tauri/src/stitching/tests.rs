@@ -106,6 +106,174 @@ fn levels_a_tilted_synthetic_horizon_around_the_entire_sphere() {
     assert!(tilted.get_pixel(64, 72)[0] > 180);
 }
 
+/// Fisheye views whose colors are the camera direction each pixel faces, so
+/// every pixel of a panorama tells where it was sampled from.
+fn direction_fisheyes() -> RgbImage {
+    let focal = 80.0 / 101.0_f32.to_radians();
+    RgbImage::from_fn(320, 160, |col, row| {
+        let (center_x, sign) = if col < 160 {
+            (80.0, -1.0)
+        } else {
+            (240.0, 1.0)
+        };
+        let dx = col as f32 - center_x;
+        let dy = row as f32 - 80.0;
+        let radius = dx.hypot(dy);
+        let angle = radius / focal;
+        let radial = angle.sin() / radius.max(1e-8);
+        let direction = [-dy * radial, -sign * dx * radial, sign * angle.cos()];
+        Rgb(direction.map(|value| (127.5 + 127.5 * value).round() as u8))
+    })
+}
+
+fn sampled_direction(panorama: &RgbImage, longitude: f32, latitude: f32) -> [f32; 3] {
+    let (width, height) = panorama.dimensions();
+    let col = ((longitude / 360.0 + 0.5) * width as f32) as u32 % width;
+    let row = ((0.5 - latitude / 180.0) * height as f32) as u32;
+    let pixel = panorama.get_pixel(col, row.min(height - 1));
+    pixel.0.map(|value| (f32::from(value) - 127.5) / 127.5)
+}
+
+/// A direction at a heading and elevation, as x right, y up and z ahead.
+fn direction(heading: f32, elevation: f32) -> [f32; 3] {
+    let (sin_heading, cos_heading) = heading.to_radians().sin_cos();
+    let (sin_elevation, cos_elevation) = elevation.to_radians().sin_cos();
+    [
+        cos_elevation * sin_heading,
+        sin_elevation,
+        cos_elevation * cos_heading,
+    ]
+}
+
+fn assert_direction(actual: [f32; 3], expected: [f32; 3], context: &str) {
+    let distance = (0..3)
+        .map(|axis| (actual[axis] - expected[axis]).powi(2))
+        .sum::<f32>()
+        .sqrt();
+    // The small JPEG fixture limits the precision to a few degrees.
+    assert!(distance < 0.08, "{context}: {actual:?} not {expected:?}");
+}
+
+#[test]
+fn corrections_set_the_front_tilt_and_roll_of_the_pixels() {
+    let source = fixture_with_image(direction_fisheyes(), None);
+    let stitch = |heading, tilt, roll| {
+        stitch_bytes(
+            &source,
+            StitchOptions {
+                width: Some(512),
+                optical_flow: false,
+                correction: Correction {
+                    heading,
+                    tilt,
+                    roll,
+                },
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    // Each case lists where a pixel of the corrected panorama came from. The
+    // fixture is level, so its camera and level directions are the same.
+    for (correction, longitude, latitude, expected) in [
+        ((0.0, 0.0, 0.0), 0.0, 0.0, direction(0.0, 0.0)),
+        // The front is the chosen heading, and other headings follow it.
+        ((60.0, 0.0, 0.0), 0.0, 0.0, direction(60.0, 0.0)),
+        ((60.0, 0.0, 0.0), 80.0, 0.0, direction(140.0, 0.0)),
+        ((-150.0, 0.0, 0.0), 0.0, 30.0, direction(-150.0, 30.0)),
+        // Tilt raises the front, lowers the back and pivots at the sides.
+        ((0.0, 20.0, 0.0), 0.0, 0.0, direction(0.0, 20.0)),
+        ((0.0, 20.0, 0.0), 0.0, 30.0, direction(0.0, 50.0)),
+        ((0.0, 20.0, 0.0), 179.9, 0.0, direction(180.0, -20.0)),
+        ((0.0, 20.0, 0.0), 90.0, 0.0, direction(90.0, 0.0)),
+        // A clockwise roll lowers the scene on the right and keeps the front.
+        ((0.0, 0.0, 20.0), 0.0, 0.0, direction(0.0, 0.0)),
+        ((0.0, 0.0, 20.0), 90.0, 0.0, direction(90.0, 20.0)),
+        ((0.0, 0.0, 20.0), -90.0, 0.0, direction(-90.0, -20.0)),
+        // Tilt and roll act around the chosen front, not the original one.
+        ((60.0, 20.0, 0.0), 0.0, 0.0, direction(60.0, 20.0)),
+        ((60.0, 0.0, 20.0), 90.0, 0.0, direction(150.0, 20.0)),
+        ((60.0, 25.0, 20.0), 0.0, 0.0, direction(60.0, 25.0)),
+    ] {
+        let (heading, tilt, roll) = correction;
+        let panorama = stitch(heading, tilt, roll);
+        assert_direction(
+            sampled_direction(&panorama, longitude, latitude),
+            expected,
+            &format!("{correction:?} at {longitude},{latitude}"),
+        );
+    }
+}
+
+#[test]
+fn corrections_compose_with_automatic_levelling() {
+    // The camera is tilted, and levelling keeps the heading of its right lens.
+    let tilt = 30.0_f32.to_radians();
+    let frame = HorizonFrame::from_acceleration([-tilt.cos(), tilt.sin(), 0.0]).unwrap();
+    let corrected = frame.corrected(Correction {
+        heading: 90.0,
+        tilt: 10.0,
+        roll: 0.0,
+    });
+    let [x, y, z] = direction(90.0, 10.0);
+    let expected: [f32; 3] = frame.camera_direction(x, y, z).into();
+    let actual: [f32; 3] = corrected.camera_direction(0.0, 0.0, 1.0).into();
+    for axis in 0..3 {
+        assert!((actual[axis] - expected[axis]).abs() < 1e-6);
+    }
+
+    // The same photo in pixels: the front is level again and faces right.
+    let sample = format!(
+        "{:.6}_0.000000_{:.6}_0.000000_0.000000_0.000000\0",
+        -tilt.cos(),
+        tilt.sin()
+    );
+    let source = fixture_with_image(direction_fisheyes(), Some(sample.as_bytes()));
+    let frame = HorizonFrame::read(&source).unwrap();
+    let panorama = stitch_bytes(
+        &source,
+        StitchOptions {
+            width: Some(512),
+            optical_flow: false,
+            correction: Correction {
+                heading: 50.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let [x, y, z] = direction(50.0, 0.0);
+    assert_direction(
+        sampled_direction(&panorama, 0.0, 0.0),
+        frame.camera_direction(x, y, z).into(),
+        "levelled front",
+    );
+}
+
+#[test]
+fn rejects_invalid_corrections() {
+    for (heading, tilt, roll) in [
+        (f32::NAN, 0.0, 0.0),
+        (f32::INFINITY, 0.0, 0.0),
+        (0.0, 91.0, 0.0),
+        (0.0, f32::NAN, 0.0),
+        (0.0, 0.0, -181.0),
+    ] {
+        let correction = Correction {
+            heading,
+            tilt,
+            roll,
+        };
+        let options = StitchOptions {
+            width: Some(64),
+            correction,
+            ..Default::default()
+        };
+        assert!(stitch_bytes(&fixture(), options).is_err(), "{correction:?}");
+    }
+}
+
 #[test]
 fn handles_missing_invalid_and_vertical_orientation_samples() {
     assert!(HorizonFrame::read(&fixture()).is_none());

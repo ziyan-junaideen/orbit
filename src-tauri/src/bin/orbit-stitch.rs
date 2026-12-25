@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use orbit_lib::stitching::{StitchOptions, export_insp};
+use orbit_lib::stitching::{Correction, StitchOptions, export_insp};
 
 #[derive(Parser)]
 #[command(about = "Stitch an Insta360 ONE INSP photo into a 360° JPEG", version)]
@@ -23,6 +23,15 @@ struct Args {
     /// Preserve the camera's original tilt for comparison.
     #[arg(long)]
     no_level: bool,
+    /// Degrees to turn the front clockwise.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    heading: f32,
+    /// Degrees to raise the front, which lowers the scene there.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    tilt: f32,
+    /// Degrees to turn the scene clockwise at the front.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    roll: f32,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -35,6 +44,11 @@ fn main() -> anyhow::Result<()> {
             fov: args.fov,
             optical_flow: !args.no_flow,
             level_horizon: !args.no_level,
+            correction: Correction {
+                heading: args.heading,
+                tilt: args.tilt,
+                roll: args.roll,
+            },
         },
     )?;
     println!(

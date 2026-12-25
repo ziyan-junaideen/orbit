@@ -3,13 +3,15 @@
   import { onMount } from "svelte";
   import {
     Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, SphereGeometry,
-    CanvasTexture, RepeatWrapping, SRGBColorSpace, ShaderMaterial, TextureLoader, Vector2, Vector3, WebGLRenderer,
+    CanvasTexture, Quaternion, RepeatWrapping, SRGBColorSpace, ShaderMaterial, TextureLoader, Vector2, Vector3, WebGLRenderer,
   } from "three";
 
+  import type { Correction } from "./correction";
+  import { rotation, turnFront } from "./rotation";
   import type { VideoGeometry } from "./video";
   import { aspects, outputSize, type Aspect, type FlatView } from "./view";
 
-  let { url = "", name, video, geometry: videoGeometry, sourceWidth, destination = "", saving = false, onSave, onChooseDestination }: {
+  let { url = "", name, video, geometry: videoGeometry, sourceWidth, destination = "", saving = false, correction = null, onSave, onChooseDestination, onCorrect }: {
     url?: string;
     name: string;
     video?: HTMLVideoElement;
@@ -21,6 +23,10 @@
     /** Offers to frame a view and save it as a flat photo. */
     onSave?: (view: FlatView) => void;
     onChooseDestination?: () => void;
+    /** Applied to the levelled panorama at `url`. */
+    correction?: Correction | null;
+    /** Offers to change the front and horizon. */
+    onCorrect?: (correction: Correction | null) => void;
   } = $props();
 
   const defaultFov = 70;
@@ -29,8 +35,8 @@
   const frameMargin = 16;
   const radians = Math.PI / 180;
   let canvas: HTMLCanvasElement;
-  let yaw = 0;
-  let pitch = 0;
+  let yaw = $state(0);
+  let pitch = $state(0);
   // Vertical field of view of the frame while framing a photo, or else of the
   // whole canvas. Resizing the window therefore never changes a framed photo.
   let fov = $state(defaultFov);
@@ -44,6 +50,11 @@
   });
   const viewHeight = $derived(frame?.height ?? size.height);
   const output = $derived(aspect && sourceWidth ? outputSize(sourceWidth, fov, aspect) : null);
+  let correcting = $state(false);
+  const uncorrected: Correction = { heading: 0, tilt: 0, roll: 0 };
+  const current = $derived(correction ?? uncorrected);
+  // Straight ahead at the level horizon, below the centre when looking up.
+  const horizonTop = $derived(size.height / 2 * (1 + Math.tan(pitch * radians) / Math.tan(fov * radians / 2)));
   const pointers = new Map<number, { x: number; y: number }>();
   let dragging = $state(false);
   let loading = $state(true);
@@ -72,6 +83,40 @@
   function toggleFrame(next: Aspect | null) {
     setAspect(next);
     canvas.focus({ preventScroll: true });
+  }
+
+  function toggleCorrecting(next: boolean) {
+    correcting = next;
+    canvas.focus({ preventScroll: true });
+  }
+
+  function correct(next: Correction) {
+    onCorrect?.(next.heading || next.tilt || next.roll ? next : null);
+  }
+
+  // Changing the front leaves the scene in place on the screen.
+  function useAsFront() {
+    correct(turnFront(current, yaw));
+    yaw = 0;
+  }
+
+  function resetCorrection() {
+    yaw = (yaw + current.heading) % 360;
+    onCorrect?.(null);
+  }
+
+  function enterAngle(input: HTMLInputElement, axis: "tilt" | "roll", limit: number) {
+    if (Number.isFinite(input.valueAsNumber)) {
+      const angle = Math.round(Math.max(-limit, Math.min(limit, input.valueAsNumber)) * 10) / 10;
+      correct({ ...current, [axis]: angle });
+    }
+    input.value = String(current[axis]);
+  }
+
+  function correctionKeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    toggleCorrecting(false);
   }
 
   function save() {
@@ -133,8 +178,9 @@
       case "-": zoom(8); break;
       case "Home": reset(); break;
       case "Escape":
-        if (!aspect) return;
-        toggleFrame(null);
+        if (aspect) toggleFrame(null);
+        else if (correcting) toggleCorrecting(false);
+        else return;
         break;
       default: return;
     }
@@ -198,6 +244,11 @@
     });
   }
 
+  $effect(() => {
+    void current;
+    redraw();
+  });
+
   onMount(() => {
     let renderer: WebGLRenderer;
     try {
@@ -228,7 +279,7 @@
       ? videoMaterial(videoTexture, videoGeometry)
       : new MeshBasicMaterial();
     const sphere = new Mesh(geometry, material);
-    sphere.rotation.y = -Math.PI / 2;
+    const panoramaCentre = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -Math.PI / 2);
     scene.add(sphere);
     const direction = new Vector3();
     let disposed = false;
@@ -245,6 +296,7 @@
         -Math.cos(elevation) * Math.cos(azimuth),
       );
       camera.lookAt(direction);
+      sphere.quaternion.copy(rotation(current).invert().multiply(panoramaCentre));
       camera.fov = 2 * Math.atan(Math.tan(fov * radians / 2) * size.height / viewHeight) / radians;
       camera.updateProjectionMatrix();
       if (video && videoCanvas && videoContext && videoTexture &&
@@ -342,6 +394,18 @@
   });
 </script>
 
+{#snippet angle(label: string, axis: "tilt" | "roll", limit: number, title: string)}
+  <!-- The slider covers small fixes. The field also accepts a photo taken sideways or upside down. -->
+  <label class="angle" {title}>
+    <span>{label}</span>
+    <input type="range" min="-30" max="30" step="0.1" value={current[axis]} aria-label={`${label} slider`}
+      oninput={event => correct({ ...current, [axis]: event.currentTarget.valueAsNumber })} onkeydown={correctionKeydown} />
+    <input type="number" min={-limit} max={limit} step="0.1" value={current[axis]} aria-label={`${label} in degrees`}
+      onchange={event => enterAngle(event.currentTarget, axis, limit)} onkeydown={correctionKeydown} />
+    <span aria-hidden="true">°</span>
+  </label>
+{/snippet}
+
 {#snippet zoomControls()}
   <button onclick={() => zoom(10)} disabled={fov >= maxFov} aria-label="Zoom out" title="Zoom out">−</button>
   <button onclick={() => zoom(-10)} disabled={fov <= minFov} aria-label="Zoom in" title="Zoom in">+</button>
@@ -366,9 +430,13 @@
       <div class="message" role={error ? "alert" : "status"}>{error || "Loading 360° viewer…"}</div>
     {:else if frame}
       <div class="frame" style:width={`${frame.width}px`} style:height={`${frame.height}px`}></div>
+    {:else if correcting}
+      <div class="guide horizon" style:top={`${horizonTop}px`}></div>
+      <div class="guide front"></div>
     {:else}
       <div class="controls overlay" role="group" aria-label="360-degree view controls">
         {@render zoomControls()}
+        {#if onCorrect}<button class={["reset", { active: !!correction }]} onclick={() => toggleCorrecting(true)} title={correction ? "This photo has its own front or horizon" : "Set the front of this photo and correct its horizon"}>Front & horizon…</button>{/if}
         {#if onSave}<button class="reset" onclick={() => toggleFrame("16:9")} title="Frame this view and save it as a flat photo">Save view…</button>{/if}
       </div>
       <div class="hint">Drag to look around · Scroll to zoom</div>
@@ -391,6 +459,19 @@
         <button class="primary" disabled={saving} onclick={save}>{saving ? "Saving…" : "Save photo"}</button>
       </div>
     </div>
+  {:else if correcting && !loading && !error}
+    <div class="framing" role="group" aria-label="Front and horizon">
+      <button class="secondary" disabled={Math.abs(yaw) < 0.05} title="Make the centre of this view the centre of the panorama" onclick={useAsFront}>Use this view as front</button>
+      <div class="angles">
+        {@render angle("Tilt", "tilt", 90, "Raise or lower the scene at the front")}
+        {@render angle("Roll", "roll", 180, "Turn the scene around the front")}
+      </div>
+      <div class="controls" role="group" aria-label="360-degree view controls">{@render zoomControls()}</div>
+      <div class="actions">
+        <button class="secondary" disabled={!correction} title="Return to the automatic front and horizon" onclick={resetCorrection}>Reset correction</button>
+        <button class="primary" onclick={() => toggleCorrecting(false)}>Done</button>
+      </div>
+    </div>
   {/if}
 </div>
 
@@ -403,6 +484,9 @@
   .message { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; color: #b0bbcc; background: #11151b; }
   /* The outline and shade sit outside the frame, so everything inside it is saved. */
   .frame { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); outline: 1px solid #e6ebf4; box-shadow: 0 0 0 9999px #080b12a6; pointer-events: none; }
+  .guide { position: absolute; background: #ffd479b3; box-shadow: 0 0 2px #000a; pointer-events: none; }
+  .guide.horizon { left: 0; right: 0; height: 1px; }
+  .guide.front { left: 50%; top: 0; bottom: 0; width: 1px; opacity: .45; }
   .controls { display: flex; border: 1px solid #536075; border-radius: 7px; background: #141b26ed; overflow: hidden; white-space: nowrap; }
   .overlay { position: absolute; bottom: 38px; left: 50%; transform: translateX(-50%); box-shadow: 0 2px 10px #0005; }
   .controls button { border: 0; border-right: 1px solid #536075; min-width: 42px; height: 40px; background: transparent; font-size: 22px; color: #e0e5ef; }
@@ -412,13 +496,17 @@
   .controls button.active { background: #384c70; color: #e1ebff; }
   .framing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-top: 1px solid #303844; background: #171c24; font-size: 12px; }
   .framing .controls button { height: 34px; }
+  .angles { display: flex; flex-wrap: wrap; gap: 6px 16px; flex: 1; }
+  .angle { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 190px; max-width: 320px; color: #b9c5d8; }
+  .angle input[type="range"] { flex: 1; min-width: 70px; accent-color: #a9c0ff; }
+  .angle input[type="number"] { width: 62px; padding: 6px; border: 1px solid #415068; border-radius: 5px; background: #11151b; color: #e0e5ef; font: inherit; font-variant-numeric: tabular-nums; }
   .output { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 110px; color: #b9c5d8; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .folder { max-width: 100%; padding: 0; border: 0; background: transparent; color: #9db7ff; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
   .folder:hover:not(:disabled) { text-decoration: underline; }
   .actions { display: flex; gap: 8px; margin-left: auto; }
   .secondary, .primary { padding: 8px 14px; border-radius: 5px; font-weight: 600; white-space: nowrap; }
   .secondary { background: #242e3d; border: 1px solid #415068; color: #d8dfe9; }
-  .secondary:hover { background: #303e51; }
+  .secondary:hover:not(:disabled) { background: #303e51; }
   .primary { background: #a9c0ff; border: 1px solid #a9c0ff; color: #152344; }
   .primary:hover:not(:disabled) { background: #c2d1ff; }
   .hint { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); color: #e6ebf4; text-shadow: 0 1px 3px #000; font-size: 11px; white-space: nowrap; pointer-events: none; }

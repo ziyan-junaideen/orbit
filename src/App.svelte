@@ -13,6 +13,7 @@
   import ExportDialog from "./ExportDialog.svelte";
   import SourceMenu from "./SourceMenu.svelte";
   import StartScreen from "./StartScreen.svelte";
+  import { correctionKey, saveCorrection, savedCorrections, type Correction } from "./correction";
   import { withinMount, type Source } from "./sources";
   import { formatDuration, type VideoDetails } from "./video";
   import type { FlatView, SavedView } from "./view";
@@ -25,8 +26,10 @@
   type Folder = { path: string; parent: string | null; entries: Entry[] };
   type Preview = { url: string; width: number; height: number; isPanorama: boolean };
   type ViewMode = "sphere" | "flat" | "original";
-  type PreviewKind = "original" | "panorama";
-  type PreviewJob = { request: number; entry: Entry; kind: PreviewKind };
+  // The 360° viewer corrects the levelled panorama itself. The flat preview
+  // shows one that was stitched with the correction, like an export.
+  type PreviewKind = "original" | "panorama" | "corrected";
+  type PreviewJob = { request: number; entry: Entry; kind: PreviewKind; correction: Correction | null };
   type MediaFilter = "all" | "insp" | "jpeg" | "insv";
   type SortMode = "name-asc" | "name-desc" | "date-desc" | "date-asc" | "size-desc" | "size-asc";
 
@@ -52,15 +55,16 @@
   let mediaFilter = $state<MediaFilter>("all");
   let sortMode = $state<SortMode>("name-asc");
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-  let exportEntries = $state<Entry[] | null>(null);
+  let exportEntries = $state<(Entry & { correction: Correction | null })[] | null>(null);
   let settingClock = $state(false);
   let exportDestination = $state("");
   let exportDeviceRemoved = $state(false);
   let savingView = $state(false);
   let savedView = $state<SavedView | null>(null);
   let saveViewError = $state("");
-  let original = $state<Preview | null>(null);
-  let panorama = $state<Preview | null>(null);
+  let previews = $state.raw<Partial<Record<PreviewKind, Preview>>>({});
+  let previewErrors = $state.raw<Partial<Record<PreviewKind, string>>>({});
+  const corrections = new SvelteMap(savedCorrections());
   let viewMode = $state<ViewMode>("original");
   let expanded = $state(false);
   let infoOpen = $state(false);
@@ -77,8 +81,6 @@
   let refreshingSources = false;
   let sourcesRefreshPending = false;
   let folderError = $state("");
-  let originalError = $state("");
-  let panoramaError = $state("");
   let loadingFolder = $state(false);
   let folderRequest = 0;
   let pendingFolderPath = $state<string | null>(null);
@@ -92,11 +94,13 @@
   const newSource = $derived(sources.find(source => announcedSources.has(source.id)));
   const startMessage = $derived(folderError || (disconnected && !sources.some(source => source.mountPath === disconnected?.mountPath)
     ? `${disconnected.name} was disconnected or unmounted. Reconnect it to browse its media.` : ""));
-  const previewKind = $derived<PreviewKind>(selected?.kind === "insp" && viewMode !== "original" ? "panorama" : "original");
-  const preview = $derived(previewKind === "panorama" ? panorama : original);
-  const previewError = $derived(previewKind === "panorama" ? panoramaError : originalError);
+  const correction = $derived(selected ? correctionFor(selected) : null);
+  const previewKind = $derived<PreviewKind>(selected?.kind !== "insp" || viewMode === "original" ? "original"
+    : viewMode === "flat" && correction ? "corrected" : "panorama");
+  const preview = $derived(previews[previewKind]);
+  const previewError = $derived(previewErrors[previewKind]);
   const loadingPreview = $derived(!!selected && selected.kind !== "insv" && !preview && !previewError);
-  const hasPanorama = $derived(selected?.kind === "insp" || original?.isPanorama === true);
+  const hasPanorama = $derived(selected?.kind === "insp" || previews.original?.isPanorama === true);
   const filtered = $derived(!!search.trim() || mediaFilter !== "all");
   const mediaEntries = $derived(folder?.entries.filter(entry => entry.kind !== "folder") ?? []);
   const entriesByPath = $derived(new Map((folder?.entries ?? []).map(entry => [entry.path, entry])));
@@ -155,7 +159,20 @@
 
   function startExport(entries: Entry[]) {
     exportDeviceRemoved = false;
-    exportEntries = [...entries];
+    exportEntries = entries.map(entry => ({ ...entry, correction: correctionFor(entry) }));
+  }
+
+  function correctionFor(entry: Entry) {
+    return entry.kind === "insp" ? corrections.get(correctionKey(entry)) ?? null : null;
+  }
+
+  function setCorrection(entry: Entry, next: Correction | null) {
+    const key = correctionKey(entry);
+    if (next) corrections.set(key, next);
+    else corrections.delete(key);
+    saveCorrection(key, next);
+    previews = { ...previews, corrected: undefined };
+    previewErrors = { ...previewErrors, corrected: undefined };
   }
 
   async function chooseExportDestination() {
@@ -168,13 +185,14 @@
   }
 
   // Saving continues while browsing, so its result is shown above the library.
-  async function saveView(path: string, view: FlatView) {
+  async function saveView(entry: Entry, view: FlatView) {
     if (savingView) return;
+    const correction = correctionFor(entry);
     savingView = true;
     saveViewError = "";
     try {
       if (!exportDestination) await chooseExportDestination();
-      if (exportDestination) savedView = await invoke<SavedView>("save_view", { input: path, destination: exportDestination, view });
+      if (exportDestination) savedView = await invoke<SavedView>("save_view", { input: entry.path, destination: exportDestination, view, correction });
     } catch (error) {
       savedView = null;
       saveViewError = `Could not save the view: ${error}`;
@@ -312,10 +330,8 @@
   function resetPreview() {
     ++previewRequest;
     pendingPreview = null;
-    original = null;
-    panorama = null;
-    originalError = "";
-    panoramaError = "";
+    previews = {};
+    previewErrors = {};
   }
 
   function select(entry: Entry) {
@@ -324,7 +340,7 @@
     selected = entry;
     viewMode = entry.kind === "insp" ? "sphere" : "original";
     if (entry.kind === "insv") return;
-    requestPreview(entry.kind === "insp" ? "panorama" : "original");
+    requestPreview();
   }
 
   // Step through the library from the focused row, or from the previewed file
@@ -496,42 +512,42 @@
 
   function changeView(mode: ViewMode) {
     viewMode = mode;
-    requestPreview(selected?.kind === "insp" && mode !== "original" ? "panorama" : "original");
+    requestPreview();
   }
 
-  function requestPreview(kind: PreviewKind) {
+  function requestPreview() {
     if (!selected || selected.kind === "insv") return;
-    if (kind === "panorama" ? panorama : original) {
+    const kind = previewKind;
+    if (previews[kind]) {
       pendingPreview = null;
       return;
     }
-    if (kind === "panorama") panoramaError = "";
-    else originalError = "";
-    pendingPreview = { request: previewRequest, entry: selected, kind };
+    previewErrors = { ...previewErrors, [kind]: undefined };
+    pendingPreview = { request: previewRequest, entry: selected, kind, correction: kind === "corrected" ? correction : null };
     if (!processingPreview) void processPreviews();
   }
 
   async function processPreviews() {
     processingPreview = true;
     // Keep only the latest pending selection while a native stitch is running.
-    // Stale results cannot replace the photo currently selected by the user.
+    // Stale results cannot replace the photo currently selected by the user,
+    // or show a correction that has changed since.
+    const stale = (job: PreviewJob) => job.request !== previewRequest || (job.kind === "corrected" && job.correction !== correction);
     while (pendingPreview) {
       const job: PreviewJob = pendingPreview;
       pendingPreview = null;
-      if (job.request !== previewRequest || (job.kind === "panorama" ? panorama : original)) continue;
+      if (stale(job) || previews[job.kind]) continue;
       try {
-        const command = job.kind === "panorama" ? "panorama_preview" : "photo_preview";
-        const result = await invoke<Preview>(command, { path: job.entry.path });
-        if (job.request !== previewRequest) continue;
-        if (job.kind === "panorama") panorama = result;
-        else {
-          original = result;
-          if (job.entry.kind === "jpeg" && result.isPanorama) viewMode = "sphere";
-        }
+        const { path } = job.entry;
+        const result = job.kind === "original"
+          ? await invoke<Preview>("photo_preview", { path })
+          : await invoke<Preview>("panorama_preview", { path, correction: job.correction });
+        if (stale(job)) continue;
+        previews = { ...previews, [job.kind]: result };
+        if (job.entry.kind === "jpeg" && result.isPanorama) viewMode = "sphere";
       } catch (error) {
-        if (job.request !== previewRequest) continue;
-        if (job.kind === "panorama") panoramaError = String(error);
-        else originalError = String(error);
+        if (stale(job)) continue;
+        previewErrors = { ...previewErrors, [job.kind]: String(error) };
       }
     }
     processingPreview = false;
@@ -744,12 +760,12 @@
         </div>
         <div class={["canvas", { spherical: (viewMode === "sphere" && !!preview) || selected?.kind === "insv" }]} aria-busy={loadingPreview}>
           {#if loadingPreview}
-            <div class="empty" role="status"><span class="spinner"></span><p>{previewKind === "panorama" ? "Stitching 360° preview…" : "Loading photo…"}</p></div>
+            <div class="empty" role="status"><span class="spinner"></span><p>{previewKind === "original" ? "Loading photo…" : "Stitching 360° preview…"}</p></div>
           {:else if previewError}
             <div class="empty">
               <p class="error" role="alert">{previewError}</p>
-              <button class="text-button" onclick={() => requestPreview(previewKind)}>Retry</button>
-              {#if previewKind === "panorama"}<button class="text-button" onclick={() => changeView("original")}>View original</button>{/if}
+              <button class="text-button" onclick={requestPreview}>Retry</button>
+              {#if previewKind !== "original"}<button class="text-button" onclick={() => changeView("original")}>View original</button>{/if}
             </div>
           {:else if preview && selected}
             {#if viewMode === "sphere" && preview.isPanorama}
@@ -757,7 +773,8 @@
                 {#await import("./PanoramaViewer.svelte")}
                   <div class="empty" role="status"><p>Loading 360° viewer…</p></div>
                 {:then { default: PanoramaViewer }}
-                  <PanoramaViewer url={preview.url} name={selected.name} sourceWidth={selected.dimensions?.[0] ?? original?.width} destination={exportDestination} saving={savingView} onSave={view => selected && saveView(selected.path, view)} onChooseDestination={chooseExportDestination} />
+                  <PanoramaViewer url={preview.url} name={selected.name} sourceWidth={selected.dimensions?.[0] ?? previews.original?.width} destination={exportDestination} saving={savingView} onSave={view => selected && saveView(selected, view)} onChooseDestination={chooseExportDestination}
+                    {correction} onCorrect={selected.kind === "insp" ? next => selected && setCorrection(selected, next) : undefined} />
                 {:catch}
                   <div class="empty"><p class="error" role="alert">Could not load the 360° viewer.</p><button class="text-button" onclick={() => changeView("flat")}>View flat panorama</button></div>
                 {/await}

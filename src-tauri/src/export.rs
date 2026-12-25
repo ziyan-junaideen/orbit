@@ -9,13 +9,13 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{State, async_runtime::spawn_blocking, ipc::Channel};
 
 use crate::library;
 use crate::stitching::{
-    Cancelled, FlatView, StitchOptions, export_insp_cancellable, stitch_bytes_cancellable,
-    write_view,
+    Cancelled, Correction, FlatView, StitchOptions, export_insp_cancellable,
+    stitch_bytes_cancellable, write_view,
 };
 use crate::video::{VideoOptions, export_insv_cancellable};
 
@@ -66,8 +66,25 @@ pub enum ExportUpdate {
     Progress { index: usize, fraction: f64 },
 }
 
+/// A photo or video to export. Corrections apply to photos.
+#[derive(Clone, Deserialize)]
+pub struct ExportInput {
+    path: PathBuf,
+    correction: Option<Correction>,
+}
+
+fn stitch_options(correction: Option<Correction>) -> StitchOptions {
+    StitchOptions {
+        correction: correction.unwrap_or_default(),
+        ..Default::default()
+    }
+}
+
 fn export_media(
-    input: &Path,
+    ExportInput {
+        path: input,
+        correction,
+    }: &ExportInput,
     directory: &Path,
     cancelled: &AtomicBool,
     progress: impl FnMut(f64),
@@ -77,7 +94,7 @@ fn export_media(
     let (output, dimensions) = if extension.eq_ignore_ascii_case("insp") {
         let output = directory.join(name).with_extension("jpg");
         let dimensions =
-            export_insp_cancellable(input, &output, StitchOptions::default(), cancelled)?;
+            export_insp_cancellable(input, &output, stitch_options(*correction), cancelled)?;
         (output, dimensions)
     } else if extension.eq_ignore_ascii_case("insv") {
         let output = directory.join(name).with_extension("mp4");
@@ -110,11 +127,13 @@ pub struct SavedView {
 }
 
 /// Save the framed part of an INSP photo or JPEG photo sphere as a flat JPEG,
-/// rendered from the full-resolution source.
+/// rendered from the full-resolution source. The view is relative to the
+/// corrected front and horizon of an INSP photo.
 fn save_flat_view(
     input: &Path,
     destination: &Path,
     view: FlatView,
+    correction: Option<Correction>,
     cancelled: &AtomicBool,
 ) -> Result<SavedView> {
     view.validate()?;
@@ -124,7 +143,7 @@ fn save_flat_view(
     let read = || fs::read(input).with_context(|| format!("Could not read {}", input.display()));
     let (source, panorama, profile) = if extension.eq_ignore_ascii_case("insp") {
         let source = read()?;
-        let panorama = stitch_bytes_cancellable(&source, StitchOptions::default(), cancelled)?;
+        let panorama = stitch_bytes_cancellable(&source, stitch_options(correction), cancelled)?;
         (source, panorama, None)
     } else if extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg") {
         let source = read()?;
@@ -146,7 +165,7 @@ fn save_flat_view(
 }
 
 fn run_batch(
-    inputs: Vec<PathBuf>,
+    inputs: Vec<ExportInput>,
     destination: PathBuf,
     cancelled: &AtomicBool,
     mut update: impl FnMut(ExportUpdate),
@@ -184,7 +203,7 @@ fn run_batch(
 
 #[tauri::command]
 pub async fn export_batch(
-    inputs: Vec<PathBuf>,
+    inputs: Vec<ExportInput>,
     destination: PathBuf,
     on_update: Channel<ExportUpdate>,
     state: State<'_, ExportState>,
@@ -204,10 +223,11 @@ pub async fn save_view(
     input: PathBuf,
     destination: PathBuf,
     view: FlatView,
+    correction: Option<Correction>,
     state: State<'_, ExportState>,
 ) -> Result<SavedView, String> {
     state
-        .run(move |cancelled| save_flat_view(&input, &destination, view, cancelled))
+        .run(move |cancelled| save_flat_view(&input, &destination, view, correction, cancelled))
         .await
 }
 
@@ -226,10 +246,13 @@ mod tests {
     use std::io::Write;
 
     fn photo(directory: &Path, name: &str) -> PathBuf {
+        let image = RgbImage::from_pixel(320, 160, Rgb([42, 84, 126]));
+        photo_of(directory, name, image)
+    }
+
+    fn photo_of(directory: &Path, name: &str, image: RgbImage) -> PathBuf {
         let path = directory.join(name);
-        RgbImage::from_pixel(320, 160, Rgb([42, 84, 126]))
-            .save_with_format(&path, ImageFormat::Jpeg)
-            .unwrap();
+        image.save_with_format(&path, ImageFormat::Jpeg).unwrap();
         fs::OpenOptions::new()
             .append(true)
             .open(&path)
@@ -239,20 +262,82 @@ mod tests {
         path
     }
 
+    /// A red photo behind the camera and a blue one in front.
+    fn two_sided_photo(directory: &Path, name: &str) -> PathBuf {
+        let image = RgbImage::from_fn(320, 160, |col, _| {
+            if col < 160 {
+                Rgb([220, 20, 20])
+            } else {
+                Rgb([20, 20, 220])
+            }
+        });
+        photo_of(directory, name, image)
+    }
+
+    fn inputs(paths: &[PathBuf]) -> Vec<ExportInput> {
+        let input = |path: &PathBuf| ExportInput {
+            path: path.clone(),
+            correction: None,
+        };
+        paths.iter().map(input).collect()
+    }
+
+    #[test]
+    fn batch_and_views_use_the_correction_of_each_photo() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let cancelled = AtomicBool::new(false);
+        let turned = two_sided_photo(source.path(), "turned.insp");
+        let untouched = two_sided_photo(source.path(), "untouched.insp");
+        let original = fs::read(&turned).unwrap();
+        // The same values that the frontend sends.
+        let inputs = serde_json::from_value(serde_json::json!([
+            { "path": turned, "correction": { "heading": 180.0, "tilt": 0.0, "roll": 0.0 } },
+            { "path": untouched, "correction": null },
+        ]))
+        .unwrap();
+        let results = run_batch(inputs, destination.path().into(), &cancelled, |_| {}).unwrap();
+        assert!(
+            results
+                .iter()
+                .all(|result| matches!(result, ExportResult::Exported { .. }))
+        );
+        let front = |path: &Path| {
+            let image = image::open(path).unwrap().into_rgb8();
+            *image.get_pixel(image.width() / 2, image.height() / 2)
+        };
+        let is_red = |pixel: Rgb<u8>| pixel[0] > 200 && pixel[2] < 40;
+        let is_blue = |pixel: Rgb<u8>| pixel[2] > 200 && pixel[0] < 40;
+        assert!(is_red(front(&destination.path().join("turned.jpg"))));
+        assert!(is_blue(front(&destination.path().join("untouched.jpg"))));
+
+        let correction = Correction {
+            heading: 180.0,
+            ..Default::default()
+        };
+        let save = |correction| {
+            let view = view(0.0, "1:1");
+            save_flat_view(&turned, destination.path(), view, correction, &cancelled).unwrap()
+        };
+        assert!(is_red(front(&save(Some(correction)).output)));
+        assert!(is_blue(front(&save(None).output)));
+        assert_eq!(fs::read(&turned).unwrap(), original);
+    }
+
     #[test]
     fn batch_continues_after_errors_and_keeps_existing_exports() {
         let source = tempfile::tempdir().unwrap();
         let destination = tempfile::tempdir().unwrap();
-        let inputs = vec![
+        let paths = [
             photo(source.path(), "existing.INSP"),
             source.path().join("missing.insp"),
             photo(source.path(), "new.INSP"),
         ];
-        let original = fs::read(&inputs[2]).unwrap();
+        let original = fs::read(&paths[2]).unwrap();
         let existing = destination.path().join("existing.jpg");
         fs::write(&existing, b"existing export").unwrap();
         let results = run_batch(
-            inputs.clone(),
+            inputs(&paths),
             destination.path().to_path_buf(),
             &AtomicBool::new(false),
             |_| {},
@@ -271,7 +356,7 @@ mod tests {
             }
         ));
         assert_eq!(fs::read(&existing).unwrap(), b"existing export");
-        assert_eq!(fs::read(&inputs[2]).unwrap(), original);
+        assert_eq!(fs::read(&paths[2]).unwrap(), original);
         assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 2);
     }
 
@@ -279,14 +364,14 @@ mod tests {
     fn cancellation_keeps_completed_files_and_marks_remaining_photos() {
         let source = tempfile::tempdir().unwrap();
         let destination = tempfile::tempdir().unwrap();
-        let inputs = vec![
+        let paths = [
             photo(source.path(), "first.insp"),
             photo(source.path(), "second.insp"),
             photo(source.path(), "third.insp"),
         ];
         let cancelled = AtomicBool::new(false);
         let results = run_batch(
-            inputs,
+            inputs(&paths),
             destination.path().to_path_buf(),
             &cancelled,
             |update| {
@@ -328,8 +413,14 @@ mod tests {
             (3, "1:1", (59, 59)),
             (4, "9:16", (33, 59)),
         ] {
-            let saved =
-                save_flat_view(&input, directory.path(), view(0.0, aspect), &cancelled).unwrap();
+            let saved = save_flat_view(
+                &input,
+                directory.path(),
+                view(0.0, aspect),
+                None,
+                &cancelled,
+            )
+            .unwrap();
             assert_eq!(
                 saved.output.file_name().unwrap().to_str().unwrap(),
                 format!("photo-view-{number}.jpg")
@@ -398,7 +489,8 @@ mod tests {
         // Looking back shows the panorama's outer edges joined together.
         for (yaw, color) in [(0.0, 2), (180.0, 0)] {
             let saved =
-                save_flat_view(&input, directory.path(), view(yaw, "1:1"), &cancelled).unwrap();
+                save_flat_view(&input, directory.path(), view(yaw, "1:1"), None, &cancelled)
+                    .unwrap();
             let bytes = fs::read(&saved.output).unwrap();
             assert!(
                 image::load_from_memory(&bytes)
@@ -430,15 +522,22 @@ mod tests {
             );
         }
         assert_eq!(fs::read(&input).unwrap(), original);
-        let error = save_flat_view(&ordinary, directory.path(), view(0.0, "1:1"), &cancelled)
-            .unwrap_err()
-            .to_string();
+        let error = save_flat_view(
+            &ordinary,
+            directory.path(),
+            view(0.0, "1:1"),
+            None,
+            &cancelled,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("not a complete photo sphere"), "{error}");
         assert!(
             save_flat_view(
                 &directory.path().join("clip.insv"),
                 directory.path(),
                 view(0.0, "1:1"),
+                None,
                 &cancelled
             )
             .is_err()

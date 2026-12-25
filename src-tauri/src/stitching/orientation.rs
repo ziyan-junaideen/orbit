@@ -1,10 +1,50 @@
 // SPDX-License-Identifier: MPL-2.0
 use std::io::Cursor;
 
+use anyhow::{Result, ensure};
 use exif::{In, Tag, Value};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-/// Orthonormal basis mapping a level panorama into the camera's coordinates.
+/// A manual change to the front and horizon of a levelled panorama, in degrees.
+/// The panorama turns to its new front first, then tilts and rolls around it.
+/// Keep in step with `rotation` in `src/rotation.ts`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+pub struct Correction {
+    /// Direction of the new front, clockwise from the automatic one.
+    pub heading: f32,
+    /// Elevation of the new front. Positive angles lower the scene there.
+    pub tilt: f32,
+    /// Clockwise turn of the scene at the new front.
+    pub roll: f32,
+}
+
+impl Correction {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.heading.is_finite()
+                && (-90.0..=90.0).contains(&self.tilt)
+                && (-180.0..=180.0).contains(&self.roll),
+            "Invalid front or horizon correction"
+        );
+        Ok(())
+    }
+
+    /// Map a direction in the corrected panorama into the levelled one.
+    fn level_direction(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
+        let (sin_roll, cos_roll) = self.roll.to_radians().sin_cos();
+        let (sin_tilt, cos_tilt) = self.tilt.to_radians().sin_cos();
+        let (sin_heading, cos_heading) = self.heading.to_radians().sin_cos();
+        let (x, y) = (x * cos_roll - y * sin_roll, x * sin_roll + y * cos_roll);
+        let (y, z) = (y * cos_tilt + z * sin_tilt, z * cos_tilt - y * sin_tilt);
+        [
+            x * cos_heading + z * sin_heading,
+            y,
+            z * cos_heading - x * sin_heading,
+        ]
+    }
+}
+
+/// Orthonormal basis mapping a panorama into the camera's coordinates.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub(super) struct HorizonFrame {
     right: [f32; 3],
@@ -91,6 +131,24 @@ impl HorizonFrame {
         let right = normalize(right);
         let forward = cross(right, up);
         Some(Self { right, up, forward })
+    }
+
+    /// Compose a manual correction with this frame.
+    pub fn corrected(self, correction: Correction) -> Self {
+        // Photos without a correction keep exactly the same pixels.
+        if correction == Correction::default() {
+            return self;
+        }
+        let axis = |axis| {
+            let [x, y, z] = correction.level_direction(axis);
+            self.camera_direction(x, y, z).into()
+        };
+        let level = Self::default();
+        Self {
+            right: axis(level.right),
+            up: axis(level.up),
+            forward: axis(level.forward),
+        }
     }
 
     pub fn camera_direction(&self, x: f32, y: f32, z: f32) -> (f32, f32, f32) {
