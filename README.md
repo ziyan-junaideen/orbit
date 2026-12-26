@@ -157,9 +157,9 @@ Run the Rust converter with a source INSP photo and a destination JPEG path.
 cargo run --release --manifest-path src-tauri/Cargo.toml --bin orbit-stitch -- photo.insp panorama.jpg
 ```
 
-The engine reads the camera's legacy lens calibration, remaps both fisheye views onto a 2:1 equirectangular panorama, and corrects and blends their overlap with bidirectional DIS optical flow. It automatically levels each panorama using the accelerometer sample in the original ONE's EXIF MakerNote. It produces a full-resolution JPEG with Photo Sphere XMP metadata and capture EXIF, and protects existing files.
+The engine reads the camera's lens calibration, including the angle between the lenses, and remaps both fisheye views onto a 2:1 equirectangular panorama. It aligns their overlap with bidirectional DIS optical flow, evens out colour differences and blends the seam. [Lens model and seam](docs/stitching.md) explains the measurements behind it. It automatically levels each panorama using the accelerometer sample in the original ONE's EXIF MakerNote. It produces a full-resolution JPEG with Photo Sphere XMP metadata and capture EXIF, and protects existing files.
 
-Use `--width 1600` for a smaller panorama, `--no-flow` to compare projections without optical flow, `--no-level` to preserve the camera's captured tilt, or `--fov 202` to tune the effective lens field of view. Add `--heading`, `--tilt` and `--roll` in degrees to change the front and horizon. The command does not use corrections made in the app. The current lens model targets the original Insta360 ONE, with possible seam artifacts on nearby objects. Photos without a valid accelerometer reading retain their captured orientation, and camera motion at the moment of capture can reduce leveling accuracy.
+Use `--width 1600` for a smaller panorama, `--no-flow` to compare projections without optical flow and colour matching, or `--no-level` to preserve the camera's captured tilt. Add `--heading`, `--tilt` and `--roll` in degrees to change the front and horizon. The command does not use corrections made in the app. The lens model was measured on an Insta360 ONE X. Objects almost touching the camera can still show a seam. Photos without a valid accelerometer reading retain their captured orientation, and camera motion at the moment of capture can reduce leveling accuracy.
 
 ## Development
 

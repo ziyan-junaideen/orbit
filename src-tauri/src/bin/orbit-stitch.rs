@@ -14,10 +14,7 @@ struct Args {
     /// Even panorama width in pixels (defaults to the source width).
     #[arg(long)]
     width: Option<u32>,
-    /// Effective lens field of view in degrees.
-    #[arg(long, default_value_t = 202.0)]
-    fov: f32,
-    /// Disable optical flow for quicker comparisons.
+    /// Skip the seam's optical flow and colour matching, for comparisons.
     #[arg(long)]
     no_flow: bool,
     /// Preserve the camera's original tilt for comparison.
@@ -41,7 +38,6 @@ fn main() -> anyhow::Result<()> {
         &args.output,
         StitchOptions {
             width: args.width,
-            fov: args.fov,
             optical_flow: !args.no_flow,
             level_horizon: !args.no_level,
             correction: Correction {

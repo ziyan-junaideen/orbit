@@ -6,6 +6,7 @@ mod flat;
 mod metadata;
 mod orientation;
 mod projection;
+mod seam;
 mod video;
 pub(crate) use flat::FlatView;
 pub(crate) use metadata::write_view;
@@ -31,9 +32,7 @@ use orientation::HorizonFrame;
 pub struct StitchOptions {
     /// Panorama width in pixels. Defaults to the width of the camera JPEG.
     pub width: Option<u32>,
-    /// Empirical effective field of view for each lens, in degrees.
-    pub fov: f32,
-    /// Apply bidirectional DIS optical flow in the lens overlap.
+    /// Align the lenses with optical flow and match their colours at the seam.
     pub optical_flow: bool,
     /// Level the panorama using the photo's shutter-time accelerometer sample.
     pub level_horizon: bool,
@@ -45,7 +44,6 @@ impl Default for StitchOptions {
     fn default() -> Self {
         Self {
             width: None,
-            fov: 202.0,
             optical_flow: true,
             level_horizon: true,
             correction: Correction::default(),
@@ -87,10 +85,6 @@ pub(crate) fn stitch_bytes_cancellable(
         (2..=16_384).contains(&width) && width.is_multiple_of(2),
         "Panorama width must be even and between 2 and 16384"
     );
-    ensure!(
-        (185.0..=220.0).contains(&options.fov),
-        "Effective FOV must be between 185 and 220 degrees"
-    );
     options.correction.validate()?;
     let reader = ImageReader::with_format(Cursor::new(source), ImageFormat::Jpeg);
     // Check the JPEG header before allocating its decoded pixel buffer.
@@ -115,7 +109,6 @@ pub(crate) fn stitch_bytes_cancellable(
         &image,
         calibration,
         width,
-        options.fov,
         options.optical_flow,
         horizon,
         cancelled,
@@ -154,7 +147,6 @@ pub(crate) fn stitch_embedded_thumbnail(
         thumbnail,
         calibration,
         width,
-        StitchOptions::default().fov,
         false,
         horizon,
         &AtomicBool::new(false),

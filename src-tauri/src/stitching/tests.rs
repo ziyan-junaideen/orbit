@@ -5,6 +5,20 @@ use image::{GenericImageView, ImageEncoder, Rgb, codecs::jpeg::JpegEncoder};
 
 const CALIBRATION: &[u8] = b"n2_80_80_80_0_0_0_80_240_80_0_0_0_320_160\0";
 
+/// The angle from the optical axis at a distance from a fixture lens centre.
+fn lens_angle(radius: f32) -> f32 {
+    let (mut low, mut high) = (0.0, 1.8);
+    for _ in 0..24 {
+        let middle = (low + high) / 2.0;
+        if calibration::lens_radius(middle) * 80.0 < radius {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
 fn fixture() -> Vec<u8> {
     let image = RgbImage::from_fn(320, 160, |x, _| {
         if x < 160 {
@@ -48,7 +62,6 @@ fn fixture_with_image(image: RgbImage, maker_note: Option<&[u8]>) -> Vec<u8> {
 fn levels_a_tilted_synthetic_horizon_around_the_entire_sphere() {
     let tilt = 30.0_f32.to_radians();
     let (sin_tilt, cos_tilt) = tilt.sin_cos();
-    let focal = 80.0 / 101.0_f32.to_radians();
     // Generate two fisheye views of a red sky and blue ground with a known
     // 30 degree camera tilt. Their true horizon is perpendicular to the
     // accelerometer-derived up vector in the raw camera frame.
@@ -61,7 +74,7 @@ fn levels_a_tilted_synthetic_horizon_around_the_entire_sphere() {
         let dx = col as f32 - center_x;
         let dy = row as f32 - 80.0;
         let radius = dx.hypot(dy);
-        let radial = (radius / focal).sin() / radius.max(1e-8);
+        let radial = lens_angle(radius).sin() / radius.max(1e-8);
         let x = -dy * radial;
         let y = -sign * dx * radial;
         if -x * sin_tilt + y * cos_tilt > 0.0 {
@@ -109,7 +122,6 @@ fn levels_a_tilted_synthetic_horizon_around_the_entire_sphere() {
 /// Fisheye views whose colors are the camera direction each pixel faces, so
 /// every pixel of a panorama tells where it was sampled from.
 fn direction_fisheyes() -> RgbImage {
-    let focal = 80.0 / 101.0_f32.to_radians();
     RgbImage::from_fn(320, 160, |col, row| {
         let (center_x, sign) = if col < 160 {
             (80.0, -1.0)
@@ -119,7 +131,7 @@ fn direction_fisheyes() -> RgbImage {
         let dx = col as f32 - center_x;
         let dy = row as f32 - 80.0;
         let radius = dx.hypot(dy);
-        let angle = radius / focal;
+        let angle = lens_angle(radius);
         let radial = angle.sin() / radius.max(1e-8);
         let direction = [-dy * radial, -sign * dx * radial, sign * angle.cos()];
         Rgb(direction.map(|value| (127.5 + 127.5 * value).round() as u8))
@@ -306,16 +318,6 @@ fn validates_calibration_and_dimensions() {
         )
         .is_err()
     );
-    assert!(
-        stitch_bytes(
-            &source,
-            StitchOptions {
-                fov: f32::NAN,
-                ..Default::default()
-            }
-        )
-        .is_err()
-    );
     let mut wrong = source[..source.len() - CALIBRATION.len()].to_vec();
     wrong.extend_from_slice(b"n2_80_80_80_0_0_0_80_240_80_0_0_0_640_320\0");
     assert!(stitch_bytes(&wrong, StitchOptions::default()).is_err());
@@ -385,4 +387,149 @@ fn exports_photo_sphere_with_capture_time_and_protects_files() {
     assert!(export_insp(&input, &output, options).is_err());
     assert_eq!(fs::read(&output).unwrap(), bytes);
     assert_eq!(fs::read(&input).unwrap(), source);
+}
+
+#[test]
+fn reads_the_mounting_error_of_the_right_lens() {
+    let read = |angles: &str| {
+        let record = format!("n2_1479_1527_1516_0_0_0_1482_4544_1529_{angles}_6080_3040_1\0");
+        Calibration::read(record.as_bytes()).unwrap()
+    };
+    let aligned = read("0.000_0.000_180.000");
+    assert_eq!(aligned.left.rotation, aligned.right.rotation);
+
+    // A roll turns the lens around its axis, so only x and y change.
+    let roll = 0.919_f32.to_radians();
+    let rolled = read("0.000_0.000_179.081").right.rotation;
+    assert!((rolled[0][1] - roll.sin()).abs() < 1e-5);
+    assert!((rolled[1][0] + roll.sin()).abs() < 1e-5);
+    assert_eq!(rolled[2], [0.0, 0.0, 1.0]);
+
+    // The rotation has to stay orthonormal with every angle present.
+    let rows = read("-0.095_-0.099_179.081").right.rotation;
+    for (a, first) in rows.iter().enumerate() {
+        for (b, second) in rows.iter().enumerate() {
+            let dot: f32 = (0..3).map(|axis| first[axis] * second[axis]).sum();
+            assert!((dot - f32::from(a == b)).abs() < 1e-5);
+        }
+    }
+
+    // Another convention is ignored instead of turning the lens over.
+    assert_eq!(read("0_0_0").right.rotation, aligned.right.rotation);
+}
+
+#[test]
+fn crops_photo_calibration_to_the_video_frame() {
+    let photo =
+        Calibration::read(b"n2_1440_1520_1520_0_0_0_1440_4560_1520_0_0_180_6080_3040_1\0").unwrap();
+    let video = photo.for_video((3840, 1920)).unwrap();
+    assert_eq!((video.width, video.height), (3840, 1920));
+    // Each lens stays centred, and its circle covers more of the frame.
+    assert_eq!((video.left.x, video.left.y), (960.0, 960.0));
+    assert_eq!((video.right.x, video.right.y), (2880.0, 960.0));
+    assert_eq!(video.left.radius, 960.0);
+
+    // The crop is only known for the ONE X.
+    let other = Calibration::read(CALIBRATION).unwrap();
+    assert_eq!(other.for_video((640, 320)).unwrap().left.radius, 160.0);
+}
+
+/// A sphere of soft blobs seen by two lenses. Each lens sees the scene shifted
+/// back from the seam, as if everything were close to the camera, and the
+/// right lens is darker.
+fn close_scene(shift: f32, darker: f32) -> Vec<u8> {
+    let image = RgbImage::from_fn(1280, 640, |col, row| {
+        let sign = if col < 640 { -1.0 } else { 1.0 };
+        let dx = (col % 640) as f32 - 320.0;
+        let dy = row as f32 - 320.0;
+        let radius = dx.hypot(dy);
+        // Undo the shift that this lens sees at its edge.
+        let angle = lens_angle(radius / 4.0) - shift / 2.0;
+        let alpha = (-sign * dx).atan2(-dy);
+        let beta = sign * (std::f32::consts::FRAC_PI_2 - angle);
+        let level = 130.0
+            + 45.0 * (alpha * 40.0).sin() * (beta * 45.0).cos()
+            + 35.0 * (alpha * 23.0 + beta * 31.0).sin();
+        let scale = if sign > 0.0 { darker } else { 1.0 };
+        Rgb([(level * scale) as u8; 3])
+    });
+    let mut bytes = Vec::new();
+    JpegEncoder::new_with_quality(&mut bytes, 98)
+        .write_image(image.as_raw(), 1280, 640, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    bytes.extend_from_slice(b"n2_320_320_320_0_0_0_320_960_320_0_0_180_1280_640\0");
+    bytes
+}
+
+/// Mean difference from the scene that `close_scene` shows, within an angle
+/// of the seam. Longitude 90° looks along the seam at the horizon.
+fn seam_error(panorama: &RgbImage) -> f32 {
+    let (width, height) = panorama.dimensions();
+    let mut total = 0.0;
+    let mut count = 0.0;
+    for (col, row, pixel) in panorama.enumerate_pixels() {
+        let lon = ((col as f32 + 0.5) / width as f32 - 0.5) * std::f32::consts::TAU;
+        let lat = (0.5 - (row as f32 + 0.5) / height as f32) * std::f32::consts::PI;
+        let (x, y, z) = (lat.cos() * lon.sin(), lat.sin(), lat.cos() * lon.cos());
+        let (alpha, beta) = (y.atan2(x), z.asin());
+        if beta.abs() < 1.8_f32.to_radians() {
+            let level = 130.0
+                + 45.0 * (alpha * 40.0).sin() * (beta * 45.0).cos()
+                + 35.0 * (alpha * 23.0 + beta * 31.0).sin();
+            total += (f32::from(pixel[0]) - level).abs();
+            count += 1.0;
+        }
+    }
+    total / count
+}
+
+#[test]
+fn aligns_close_objects_at_the_seam() {
+    let source = close_scene(2.0_f32.to_radians(), 1.0);
+    let stitch = |optical_flow| {
+        let options = StitchOptions {
+            optical_flow,
+            ..Default::default()
+        };
+        seam_error(&stitch_bytes(&source, options).unwrap())
+    };
+    let (plain, aligned) = (stitch(false), stitch(true));
+    assert!(aligned < plain * 0.4, "{aligned} against {plain}");
+}
+
+#[test]
+fn matches_the_colours_of_the_lenses_at_the_seam() {
+    let source = close_scene(0.0, 0.9);
+    let level = |optical_flow| {
+        let options = StitchOptions {
+            optical_flow,
+            ..Default::default()
+        };
+        let panorama = stitch_bytes(&source, options).unwrap();
+        // The seam runs down this column. Compare both sides of the blend.
+        let mean = |degrees: f32| {
+            let column = ((0.75 + degrees / 360.0) * 1280.0) as u32;
+            (260..380)
+                .flat_map(|row| (column - 4..column + 4).map(move |col| (col, row)))
+                .map(|(col, row)| f32::from(panorama.get_pixel(col, row)[0]))
+                .sum::<f32>()
+                / 960.0
+        };
+        // The left lens covers headings beyond 90 degrees.
+        mean(-3.5) / mean(3.5)
+    };
+    let (plain, matched) = (level(false), level(true));
+    assert!(plain < 0.95, "{plain}");
+    assert!(
+        (matched - 1.0).abs() < (plain - 1.0).abs() * 0.5,
+        "{matched} against {plain}"
+    );
+}
+
+#[test]
+fn keeps_blown_highlights_white() {
+    let white = opencv::core::Vec3b::from([255, 255, 255]);
+    assert_eq!(seam::recolour(white, [-0.08; 3]), [255.0; 3]);
+    let gray = opencv::core::Vec3b::from([100, 100, 100]);
+    assert_eq!(seam::recolour(gray, [0.5; 3]), [150.0; 3]);
 }

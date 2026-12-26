@@ -11,7 +11,9 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
 use super::{
-    StitchOptions, calibration::Calibration, orientation::HorizonFrame, projection::FixedProjection,
+    calibration::{Calibration, LENS_CURVE},
+    orientation::HorizonFrame,
+    projection::FixedProjection,
 };
 
 #[derive(Clone, Copy, Serialize)]
@@ -19,7 +21,7 @@ use super::{
 pub(crate) struct VideoGeometry {
     calibration: Calibration,
     horizon: HorizonFrame,
-    fov: f32,
+    lens_curve: [f32; 4],
     leveled: bool,
 }
 
@@ -34,12 +36,12 @@ impl VideoGeometry {
             .context(
                 "Unsupported INSV lens calibration (Orbit currently supports the original ONE)",
             )?
-            .scaled_to(dimensions)?;
+            .for_video(dimensions)?;
         let horizon = initial_horizon(&mut File::open(path)?).unwrap_or(None);
         Ok(Self {
             calibration,
             horizon: horizon.unwrap_or_default(),
-            fov: StitchOptions::default().fov,
+            lens_curve: LENS_CURVE,
             leveled: horizon.is_some(),
         })
     }
@@ -140,7 +142,6 @@ impl VideoProjector {
         Ok(Self(FixedProjection::new(
             geometry.calibration,
             width,
-            geometry.fov,
             geometry.horizon,
             cancelled,
         )?))

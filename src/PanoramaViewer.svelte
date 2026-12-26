@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import {
     Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, SphereGeometry,
-    CanvasTexture, Quaternion, RepeatWrapping, SRGBColorSpace, ShaderMaterial, TextureLoader, Vector2, Vector3, WebGLRenderer,
+    CanvasTexture, Matrix3, Quaternion, RepeatWrapping, SRGBColorSpace, ShaderMaterial, TextureLoader, Vector2, Vector3, Vector4, WebGLRenderer,
   } from "three";
 
   import type { Correction } from "./correction";
@@ -187,20 +187,23 @@
     event.preventDefault();
   }
 
-  // Match the Rust projector's lens orientation, equidistant radial model,
+  // Match the Rust projector's lens rotations, measured lens curve,
   // gravity basis and smooth overlap blend. Sample the decoded video directly
   // on the GPU, so opening a multi-gigabyte INSV needs no intermediate render.
   function videoMaterial(texture: CanvasTexture, geometry: VideoGeometry) {
-    const { calibration, horizon, fov } = geometry;
+    const { calibration, horizon, lensCurve } = geometry;
     const lens = (value: typeof calibration.left) => new Vector3(value.x, value.y, value.radius);
+    // The rows of each rotation, which `set` reads in order.
+    const rotation = (value: typeof calibration.left) => new Matrix3().set(...value.rotation[0], ...value.rotation[1], ...value.rotation[2]);
     return new ShaderMaterial({
       uniforms: {
         sourceVideo: { value: texture },
         sourceSize: { value: new Vector2(calibration.width, calibration.height) },
         leftLens: { value: lens(calibration.left) },
         rightLens: { value: lens(calibration.right) },
-        focal: { value: calibration.height / 2 / (fov / 2 * Math.PI / 180) },
-        meanRadius: { value: (calibration.left.radius + calibration.right.radius) / 2 },
+        leftRotation: { value: rotation(calibration.left) },
+        rightRotation: { value: rotation(calibration.right) },
+        lensCurve: { value: new Vector4(...lensCurve) },
         horizonRight: { value: new Vector3(...horizon.right) },
         horizonUp: { value: new Vector3(...horizon.up) },
         horizonForward: { value: new Vector3(...horizon.forward) },
@@ -216,13 +219,17 @@
         uniform sampler2D sourceVideo;
         uniform vec2 sourceSize;
         uniform vec3 leftLens, rightLens;
-        uniform float focal, meanRadius;
+        uniform mat3 leftRotation, rightRotation;
+        uniform vec4 lensCurve;
         uniform vec3 horizonRight, horizonUp, horizonForward;
         varying vec2 sphereUv;
         const float PI = 3.141592653589793;
-        vec4 sampleLens(vec3 ray, vec3 lens, float direction) {
-          float angle = acos(clamp(ray.z * direction, -1.0, 1.0));
-          float scale = angle * focal * lens.z / meanRadius / max(length(ray.xy), 1e-8);
+        vec4 sampleLens(vec3 cameraRay, vec3 lens, mat3 rotation, float direction) {
+          vec3 ray = rotation * cameraRay;
+          float angle = min(acos(clamp(ray.z * direction, -1.0, 1.0)), 1.8);
+          float square = angle * angle;
+          float radius = angle * dot(lensCurve, vec4(1.0, square, square * square, square * square * square));
+          float scale = radius * lens.z / max(length(ray.xy), 1e-8);
           vec2 pixel = lens.xy + vec2(-direction * ray.y, -ray.x) * scale;
           vec2 coord = (pixel + 0.5) / sourceSize;
           if (coord.x < 0.0 || coord.x > 1.0 || coord.y < 0.0 || coord.y > 1.0) return vec4(0.0, 0.0, 0.0, 1.0);
@@ -236,9 +243,9 @@
                    + horizonForward * (cos(lat) * cos(lon));
           float beta = asin(clamp(ray.z, -1.0, 1.0));
           float blendAngle = 1.8 * PI / 180.0;
-          if (beta <= -blendAngle) gl_FragColor = sampleLens(ray, leftLens, -1.0);
-          else if (beta >= blendAngle) gl_FragColor = sampleLens(ray, rightLens, 1.0);
-          else gl_FragColor = mix(sampleLens(ray, leftLens, -1.0), sampleLens(ray, rightLens, 1.0), smoothstep(-blendAngle, blendAngle, beta));
+          if (beta <= -blendAngle) gl_FragColor = sampleLens(ray, leftLens, leftRotation, -1.0);
+          else if (beta >= blendAngle) gl_FragColor = sampleLens(ray, rightLens, rightRotation, 1.0);
+          else gl_FragColor = mix(sampleLens(ray, leftLens, leftRotation, -1.0), sampleLens(ray, rightLens, rightRotation, 1.0), smoothstep(-blendAngle, blendAngle, beta));
         }
       `,
     });

@@ -6,13 +6,13 @@ export type VideoDetails = {
   frameRate: number;
 };
 
-type Lens = { x: number; y: number; radius: number };
 type Vector = [number, number, number];
+type Lens = { x: number; y: number; radius: number; rotation: [Vector, Vector, Vector] };
 
 export type VideoGeometry = {
   calibration: { left: Lens; right: Lens; width: number; height: number };
   horizon: { right: Vector; up: Vector; forward: Vector };
-  fov: number;
+  lensCurve: [number, number, number, number];
   leveled: boolean;
 };
 
