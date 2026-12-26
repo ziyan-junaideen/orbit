@@ -7,6 +7,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    thread,
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -21,11 +22,15 @@ use crate::stitching::{
 };
 use crate::video::{VideoOptions, export_insv_cancellable};
 
+/// Each photo being exported holds its decoded source and its panorama, over
+/// 100 MB at full resolution, so limit how many are in memory together.
+const MAX_PARALLEL_PHOTOS: usize = 4;
+
 #[derive(Default)]
 pub struct ExportState(Mutex<Option<Arc<AtomicBool>>>);
 
 impl ExportState {
-    /// Run one export at a time, as each holds a full-resolution photo.
+    /// Run one batch or saved view at a time to bound memory usage.
     async fn run<T: Send + 'static>(
         &self,
         export: impl FnOnce(&AtomicBool) -> Result<T> + Send + 'static,
@@ -98,6 +103,12 @@ impl From<ExistingFiles> for Existing {
             ExistingFiles::KeepBoth => Self::Number,
         }
     }
+}
+
+fn is_video(input: &Path) -> bool {
+    input
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("insv"))
 }
 
 fn output_name(input: &Path) -> Result<PathBuf> {
@@ -225,14 +236,24 @@ fn save_flat_view(
     })
 }
 
+fn photo_workers() -> usize {
+    thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_PARALLEL_PHOTOS)
+}
+
 /// Export the inputs that are not done. The results line up with the inputs,
 /// and are empty for those that were.
+///
+/// Up to `workers` photos are exported together. Videos follow one at a time,
+/// as FFmpeg already uses several processor cores for each.
 fn run_batch(
     inputs: Vec<ExportInput>,
     destination: PathBuf,
     existing: ExistingFiles,
+    workers: usize,
     cancelled: &AtomicBool,
-    mut update: impl FnMut(ExportUpdate),
+    update: impl FnMut(ExportUpdate) + Send,
 ) -> Result<Vec<Option<ExportResult>>> {
     ensure!(
         inputs.iter().any(|input| !input.done),
@@ -240,21 +261,18 @@ fn run_batch(
     );
     let destination = open_destination(&destination)?;
     let names = output_names(&inputs);
-    let mut results = Vec::with_capacity(inputs.len());
-    // Process one full-resolution photo or video at a time to bound memory usage.
-    for (index, (input, name)) in inputs.into_iter().zip(names).enumerate() {
-        if input.done {
-            results.push(None);
-            continue;
-        }
+    let results = Mutex::new(vec![None; inputs.len()]);
+    let update = Mutex::new(update);
+    let send = |message| (*update.lock().unwrap())(message);
+    let export = |(index, (input, name)): (usize, (ExportInput, Result<PathBuf>))| {
         let result = if cancelled.load(Ordering::Relaxed) {
             ExportResult::Cancelled
         } else {
-            update(ExportUpdate::Started { index });
+            send(ExportUpdate::Started { index });
             let result = name.and_then(|name| {
                 let output = destination.join(name);
                 export_media(&input, &output, existing.into(), cancelled, |fraction| {
-                    update(ExportUpdate::Progress { index, fraction })
+                    send(ExportUpdate::Progress { index, fraction })
                 })
             });
             match result {
@@ -268,13 +286,31 @@ fn run_batch(
                 },
             }
         };
-        update(ExportUpdate::Finished {
-            index,
-            result: result.clone(),
-        });
-        results.push(Some(result));
-    }
-    Ok(results)
+        results.lock().unwrap()[index] = Some(result.clone());
+        send(ExportUpdate::Finished { index, result });
+    };
+
+    let (videos, photos): (Vec<_>, Vec<_>) = inputs
+        .into_iter()
+        .zip(names)
+        .enumerate()
+        .filter(|(_, (input, _))| !input.done)
+        .partition(|(_, (input, _))| is_video(&input.path));
+    let workers = workers.clamp(1, photos.len().max(1));
+    let photos = Mutex::new(photos.into_iter());
+    // A separate function releases the queue before the photo is exported.
+    let next_photo = || photos.lock().unwrap().next();
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(photo) = next_photo() {
+                    export(photo);
+                }
+            });
+        }
+    });
+    videos.into_iter().for_each(export);
+    Ok(results.into_inner().unwrap())
 }
 
 #[tauri::command]
@@ -287,10 +323,18 @@ pub async fn export_batch(
 ) -> Result<Vec<Option<ExportResult>>, String> {
     state
         .run(move |cancelled| {
-            run_batch(inputs, destination, existing, cancelled, |update| {
-                // Continue safely even if the window's progress listener disappears.
-                let _ = on_update.send(update);
-            })
+            let workers = photo_workers();
+            run_batch(
+                inputs,
+                destination,
+                existing,
+                workers,
+                cancelled,
+                |update| {
+                    // Continue safely even if the window's progress listener disappears.
+                    let _ = on_update.send(update);
+                },
+            )
         })
         .await
 }
@@ -392,11 +436,19 @@ mod tests {
         existing: ExistingFiles,
     ) -> Vec<ExportResult> {
         let cancelled = AtomicBool::new(false);
-        run_batch(inputs, destination.into(), existing, &cancelled, |_| {})
-            .unwrap()
-            .into_iter()
-            .flatten()
-            .collect()
+        let workers = MAX_PARALLEL_PHOTOS;
+        run_batch(
+            inputs,
+            destination.into(),
+            existing,
+            workers,
+            &cancelled,
+            |_| {},
+        )
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// The status and output filename of each result.
@@ -495,6 +547,7 @@ mod tests {
             inputs(&paths),
             destination.path().to_path_buf(),
             ExistingFiles::Skip,
+            1,
             &cancelled,
             |update| {
                 if matches!(update, ExportUpdate::Started { index: 1 }) {
@@ -508,6 +561,122 @@ mod tests {
         assert!(matches!(&results[2], Some(ExportResult::Cancelled)));
         assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 1);
         assert!(destination.path().join("first.jpg").is_file());
+    }
+
+    #[test]
+    fn cancellation_stops_every_photo_in_progress() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = (0..8)
+            .map(|number| photo(source.path(), &format!("{number}.insp")))
+            .collect();
+        let cancelled = AtomicBool::new(false);
+        let mut finished = Vec::new();
+        let results = run_batch(
+            inputs(&paths),
+            destination.path().into(),
+            ExistingFiles::Skip,
+            3,
+            &cancelled,
+            |update| {
+                if let ExportUpdate::Finished { index, .. } = update {
+                    cancelled.store(true, Ordering::Relaxed);
+                    finished.push(index);
+                }
+            },
+        )
+        .unwrap();
+        // Only photos that were in progress with the first one can complete.
+        let count = |status: fn(&ExportResult) -> bool| {
+            results.iter().flatten().filter(|item| status(item)).count()
+        };
+        let exported = count(|result| matches!(result, ExportResult::Exported { .. }));
+        let stopped = count(|result| matches!(result, ExportResult::Cancelled));
+        assert!((1..=3).contains(&exported), "{exported} exported");
+        assert_eq!(exported + stopped, paths.len());
+        // Cancelled photos leave no temporary files behind.
+        assert_eq!(fs::read_dir(destination.path()).unwrap().count(), exported);
+        finished.sort();
+        assert_eq!(finished, (0..paths.len()).collect::<Vec<_>>());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_photo_does_not_hold_up_the_others() {
+        use std::{sync::mpsc, time::Duration};
+
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let bytes = fs::read(photo(source.path(), "original.insp")).unwrap();
+        let slow = source.path().join("slow.insp");
+        let made = std::process::Command::new("mkfifo").arg(&slow).status();
+        assert!(made.unwrap().success());
+        let paths = [slow.clone(), photo(source.path(), "quick.insp")];
+        let (sender, receiver) = mpsc::channel();
+        let mut finished = Vec::new();
+        let results = thread::scope(|scope| {
+            scope.spawn(move || {
+                // Send the slow photo once the other one has finished. Give up
+                // waiting eventually, so that a failure does not hang the test.
+                let mut writer = fs::OpenOptions::new().write(true).open(&slow).unwrap();
+                let _ = receiver.recv_timeout(Duration::from_secs(10));
+                writer.write_all(&bytes).unwrap();
+            });
+            run_batch(
+                inputs(&paths),
+                destination.path().into(),
+                ExistingFiles::Skip,
+                2,
+                &AtomicBool::new(false),
+                |update| {
+                    if let ExportUpdate::Finished { index, .. } = update {
+                        finished.push(index);
+                        let _ = sender.send(());
+                    }
+                },
+            )
+            .unwrap()
+        });
+        assert_eq!(finished, [1, 0]);
+        // Results keep the order of the selection.
+        let results: Vec<_> = results.into_iter().flatten().collect();
+        assert_eq!(
+            outcomes(&results),
+            ["exported slow.jpg", "exported quick.jpg"]
+        );
+    }
+
+    #[test]
+    fn videos_are_exported_one_at_a_time_after_photos() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        // The missing videos fail, but are still attempted in turn.
+        let paths = [
+            source.path().join("first.insv"),
+            photo(source.path(), "photo.insp"),
+            source.path().join("second.INSV"),
+        ];
+        let mut events = Vec::new();
+        let results = run_batch(
+            inputs(&paths),
+            destination.path().into(),
+            ExistingFiles::Skip,
+            MAX_PARALLEL_PHOTOS,
+            &AtomicBool::new(false),
+            |update| match update {
+                ExportUpdate::Started { index } => events.push(("started", index)),
+                ExportUpdate::Finished { index, .. } => events.push(("finished", index)),
+                ExportUpdate::Progress { .. } => {}
+            },
+        )
+        .unwrap();
+        let expected = [1, 0, 2].map(|index| [("started", index), ("finished", index)]);
+        assert_eq!(events, expected.concat());
+        let results: Vec<_> = results.into_iter().flatten().collect();
+        assert_eq!(
+            outcomes(&results),
+            ["failed", "exported photo.jpg", "failed"]
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -638,6 +807,7 @@ mod tests {
             retry,
             destination.path().into(),
             ExistingFiles::Skip,
+            1,
             &AtomicBool::new(false),
             |update| {
                 if let ExportUpdate::Finished { index, .. } = update {
