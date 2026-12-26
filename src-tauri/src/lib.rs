@@ -6,6 +6,7 @@ mod capture_time;
 mod devices;
 mod export;
 mod library;
+mod publish;
 pub mod stitching;
 pub mod video;
 

@@ -6,7 +6,7 @@ pub(crate) mod server;
 use std::{
     fs::{self, File, FileTimes},
     io::{Read, Seek, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::AtomicBool,
     thread,
@@ -19,6 +19,7 @@ use image::{RgbImage, codecs::jpeg::JpegEncoder};
 use serde::{Deserialize, Serialize};
 
 use crate::capture_time;
+use crate::publish::{Existing, check_available, publish};
 use crate::stitching::{VideoGeometry, VideoProjector, check_cancelled};
 
 #[derive(Clone, Debug, Serialize)]
@@ -268,22 +269,29 @@ pub fn export_insv(
     options: VideoOptions,
     progress: impl FnMut(f64),
 ) -> Result<(u32, u32)> {
-    export_insv_cancellable(input, output, options, &AtomicBool::new(false), progress)
+    let cancelled = AtomicBool::new(false);
+    let (_, dimensions) = export_insv_cancellable(
+        input,
+        output,
+        Existing::Refuse,
+        options,
+        &cancelled,
+        progress,
+    )?;
+    Ok(dimensions)
 }
 
+/// Returns the published path, which has a number if `existing` asks for one.
 pub(crate) fn export_insv_cancellable(
     input: &Path,
     output: &Path,
+    existing: Existing,
     options: VideoOptions,
     cancelled: &AtomicBool,
     mut progress: impl FnMut(f64),
-) -> Result<(u32, u32)> {
+) -> Result<(PathBuf, (u32, u32))> {
     check_cancelled(cancelled)?;
-    ensure!(
-        !output.try_exists()?,
-        "Output already exists: {}",
-        output.display()
-    );
+    check_available(output, existing)?;
     ensure!(
         output
             .extension()
@@ -447,11 +455,9 @@ pub(crate) fn export_insv_cancellable(
         .set_times(FileTimes::new().set_modified(fs::metadata(input)?.modified()?))?;
     temporary.as_file().sync_all()?;
     check_cancelled(cancelled)?;
-    temporary
-        .persist_noclobber(output)
-        .context("Could not publish MP4")?;
+    let output = publish(temporary, output, existing)?;
     progress(1.0);
-    Ok((width, height))
+    Ok((output, (width, height)))
 }
 
 #[cfg(test)]
@@ -545,12 +551,25 @@ mod tests {
                 .any(|entry| entry["projection"] == "equirectangular")
         );
         let existing = fs::read(&output).unwrap();
-        assert!(export_insv(&source, &output, VideoOptions::default(), |_| {}).is_err());
+        let error = export_insv(&source, &output, VideoOptions::default(), |_| {}).unwrap_err();
+        assert!(error.is::<crate::publish::AlreadyExists>());
         let cancelled = AtomicBool::new(false);
+        let (second, _) = export_insv_cancellable(
+            &source,
+            &output,
+            Existing::Number,
+            VideoOptions::default(),
+            &cancelled,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(second, directory.path().join("sphere-2.mp4"));
+        assert!(second.is_file());
         let cancelled_path = directory.path().join("cancelled.mp4");
         let result = export_insv_cancellable(
             &source,
             &cancelled_path,
+            Existing::Refuse,
             VideoOptions::default(),
             &cancelled,
             |fraction| {
@@ -563,6 +582,6 @@ mod tests {
         assert!(!cancelled_path.exists());
         assert_eq!(fs::read(&source).unwrap(), original);
         assert_eq!(fs::read(&output).unwrap(), existing);
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 3);
     }
 }

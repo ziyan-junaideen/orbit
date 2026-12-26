@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{State, async_runtime::spawn_blocking, ipc::Channel};
 
 use crate::library;
+use crate::publish::{AlreadyExists, Existing, numbered};
 use crate::stitching::{
     Cancelled, Correction, FlatView, StitchOptions, export_insp_cancellable,
     stitch_bytes_cancellable, write_view,
@@ -52,6 +54,10 @@ pub enum ExportResult {
         width: u32,
         height: u32,
     },
+    /// Another file already has the export's name.
+    Skipped {
+        output: PathBuf,
+    },
     Failed {
         error: String,
     },
@@ -71,6 +77,66 @@ pub enum ExportUpdate {
 pub struct ExportInput {
     path: PathBuf,
     correction: Option<Correction>,
+    /// Finished in an earlier attempt. Retries still include these files, so
+    /// that every file keeps the name it was given in the first attempt.
+    #[serde(default)]
+    done: bool,
+}
+
+/// What to do with files that are already in the destination folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExistingFiles {
+    Skip,
+    KeepBoth,
+}
+
+impl From<ExistingFiles> for Existing {
+    fn from(files: ExistingFiles) -> Self {
+        match files {
+            ExistingFiles::Skip => Self::Refuse,
+            ExistingFiles::KeepBoth => Self::Number,
+        }
+    }
+}
+
+fn output_name(input: &Path) -> Result<PathBuf> {
+    let extension = input.extension().context("Missing media extension")?;
+    let name = Path::new(input.file_name().context("Missing media filename")?);
+    if extension.eq_ignore_ascii_case("insp") {
+        Ok(name.with_extension("jpg"))
+    } else if extension.eq_ignore_ascii_case("insv") {
+        Ok(name.with_extension("mp4"))
+    } else {
+        bail!("Select an INSP photo or INSV video to export");
+    }
+}
+
+/// Name the export of each input. Inputs that would share a name, such as
+/// `a.insp` and `a.INSP`, get different ones, so that the second is not
+/// mistaken for a file that was exported before.
+fn output_names(inputs: &[ExportInput]) -> Vec<Result<PathBuf>> {
+    // Memory cards and Windows disks ignore case in filenames.
+    let key = |name: &Path| name.to_string_lossy().to_lowercase();
+    let names: Vec<_> = inputs
+        .iter()
+        .map(|input| output_name(&input.path))
+        .collect();
+    let mut reserved: HashSet<_> = names.iter().flatten().map(|name| key(name)).collect();
+    let mut used = HashSet::new();
+    let mut distinct = |name: PathBuf| {
+        if used.insert(key(&name)) {
+            return name;
+        }
+        (2..)
+            .map(|number| numbered(&name, number))
+            .find(|name| reserved.insert(key(name)))
+            .expect("a selection has fewer files than there are numbers")
+    };
+    names
+        .into_iter()
+        .map(|name| name.map(&mut distinct))
+        .collect()
 }
 
 fn stitch_options(correction: Option<Correction>) -> StitchOptions {
@@ -84,25 +150,20 @@ fn export_media(
     ExportInput {
         path: input,
         correction,
+        ..
     }: &ExportInput,
-    directory: &Path,
+    output: &Path,
+    existing: Existing,
     cancelled: &AtomicBool,
     progress: impl FnMut(f64),
 ) -> Result<ExportResult> {
     let extension = input.extension().context("Missing media extension")?;
-    let name = input.file_name().context("Missing media filename")?;
     let (output, dimensions) = if extension.eq_ignore_ascii_case("insp") {
-        let output = directory.join(name).with_extension("jpg");
-        let dimensions =
-            export_insp_cancellable(input, &output, stitch_options(*correction), cancelled)?;
-        (output, dimensions)
-    } else if extension.eq_ignore_ascii_case("insv") {
-        let output = directory.join(name).with_extension("mp4");
-        let dimensions =
-            export_insv_cancellable(input, &output, VideoOptions::default(), cancelled, progress)?;
-        (output, dimensions)
+        let options = stitch_options(*correction);
+        export_insp_cancellable(input, output, existing, options, cancelled)?
     } else {
-        bail!("Select an INSP photo or INSV video to export");
+        let options = VideoOptions::default();
+        export_insv_cancellable(input, output, existing, options, cancelled, progress)?
     };
     Ok(ExportResult::Exported {
         output,
@@ -164,31 +225,46 @@ fn save_flat_view(
     })
 }
 
+/// Export the inputs that are not done. The results line up with the inputs,
+/// and are empty for those that were.
 fn run_batch(
     inputs: Vec<ExportInput>,
     destination: PathBuf,
+    existing: ExistingFiles,
     cancelled: &AtomicBool,
     mut update: impl FnMut(ExportUpdate),
-) -> Result<Vec<ExportResult>> {
+) -> Result<Vec<Option<ExportResult>>> {
     ensure!(
-        !inputs.is_empty(),
+        inputs.iter().any(|input| !input.done),
         "Select at least one INSP photo or INSV video to export"
     );
     let destination = open_destination(&destination)?;
+    let names = output_names(&inputs);
     let mut results = Vec::with_capacity(inputs.len());
     // Process one full-resolution photo or video at a time to bound memory usage.
-    for (index, input) in inputs.into_iter().enumerate() {
+    for (index, (input, name)) in inputs.into_iter().zip(names).enumerate() {
+        if input.done {
+            results.push(None);
+            continue;
+        }
         let result = if cancelled.load(Ordering::Relaxed) {
             ExportResult::Cancelled
         } else {
             update(ExportUpdate::Started { index });
-            match export_media(&input, &destination, cancelled, |fraction| {
-                update(ExportUpdate::Progress { index, fraction })
-            }) {
+            let result = name.and_then(|name| {
+                let output = destination.join(name);
+                export_media(&input, &output, existing.into(), cancelled, |fraction| {
+                    update(ExportUpdate::Progress { index, fraction })
+                })
+            });
+            match result {
                 Ok(result) => result,
                 Err(error) if error.is::<Cancelled>() => ExportResult::Cancelled,
-                Err(error) => ExportResult::Failed {
-                    error: format!("{error:#}"),
+                Err(error) => match error.downcast::<AlreadyExists>() {
+                    Ok(AlreadyExists(output)) => ExportResult::Skipped { output },
+                    Err(error) => ExportResult::Failed {
+                        error: format!("{error:#}"),
+                    },
                 },
             }
         };
@@ -196,7 +272,7 @@ fn run_batch(
             index,
             result: result.clone(),
         });
-        results.push(result);
+        results.push(Some(result));
     }
     Ok(results)
 }
@@ -205,12 +281,13 @@ fn run_batch(
 pub async fn export_batch(
     inputs: Vec<ExportInput>,
     destination: PathBuf,
+    existing: ExistingFiles,
     on_update: Channel<ExportUpdate>,
     state: State<'_, ExportState>,
-) -> Result<Vec<ExportResult>, String> {
+) -> Result<Vec<Option<ExportResult>>, String> {
     state
         .run(move |cancelled| {
-            run_batch(inputs, destination, cancelled, |update| {
+            run_batch(inputs, destination, existing, cancelled, |update| {
                 // Continue safely even if the window's progress listener disappears.
                 let _ = on_update.send(update);
             })
@@ -278,8 +355,35 @@ mod tests {
         let input = |path: &PathBuf| ExportInput {
             path: path.clone(),
             correction: None,
+            done: false,
         };
         paths.iter().map(input).collect()
+    }
+
+    /// Export files that are not done yet without cancelling.
+    fn export(
+        inputs: Vec<ExportInput>,
+        destination: &Path,
+        existing: ExistingFiles,
+    ) -> Vec<ExportResult> {
+        let cancelled = AtomicBool::new(false);
+        run_batch(inputs, destination.into(), existing, &cancelled, |_| {})
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// The status and output filename of each result.
+    fn outcomes(results: &[ExportResult]) -> Vec<String> {
+        let name = |output: &Path| output.file_name().unwrap().to_str().unwrap().to_owned();
+        let outcome = |result: &ExportResult| match result {
+            ExportResult::Exported { output, .. } => format!("exported {}", name(output)),
+            ExportResult::Skipped { output } => format!("skipped {}", name(output)),
+            ExportResult::Failed { .. } => "failed".to_owned(),
+            ExportResult::Cancelled => "cancelled".to_owned(),
+        };
+        results.iter().map(outcome).collect()
     }
 
     #[test]
@@ -296,7 +400,7 @@ mod tests {
             { "path": untouched, "correction": null },
         ]))
         .unwrap();
-        let results = run_batch(inputs, destination.path().into(), &cancelled, |_| {}).unwrap();
+        let results = export(inputs, destination.path(), ExistingFiles::Skip);
         assert!(
             results
                 .iter()
@@ -325,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn batch_continues_after_errors_and_keeps_existing_exports() {
+    fn batch_continues_after_errors_and_skips_existing_exports() {
         let source = tempfile::tempdir().unwrap();
         let destination = tempfile::tempdir().unwrap();
         let paths = [
@@ -336,16 +440,8 @@ mod tests {
         let original = fs::read(&paths[2]).unwrap();
         let existing = destination.path().join("existing.jpg");
         fs::write(&existing, b"existing export").unwrap();
-        let results = run_batch(
-            inputs(&paths),
-            destination.path().to_path_buf(),
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert!(
-            matches!(&results[0], ExportResult::Failed { error } if error.contains("already exists"))
-        );
+        let results = export(inputs(&paths), destination.path(), ExistingFiles::Skip);
+        assert!(matches!(&results[0], ExportResult::Skipped { output } if *output == existing));
         assert!(matches!(&results[1], ExportResult::Failed { .. }));
         assert!(matches!(
             &results[2],
@@ -373,6 +469,7 @@ mod tests {
         let results = run_batch(
             inputs(&paths),
             destination.path().to_path_buf(),
+            ExistingFiles::Skip,
             &cancelled,
             |update| {
                 if matches!(update, ExportUpdate::Started { index: 1 }) {
@@ -381,11 +478,156 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(matches!(&results[0], ExportResult::Exported { .. }));
-        assert!(matches!(&results[1], ExportResult::Cancelled));
-        assert!(matches!(&results[2], ExportResult::Cancelled));
+        assert!(matches!(&results[0], Some(ExportResult::Exported { .. })));
+        assert!(matches!(&results[1], Some(ExportResult::Cancelled)));
+        assert!(matches!(&results[2], Some(ExportResult::Cancelled)));
         assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 1);
         assert!(destination.path().join("first.jpg").is_file());
+    }
+
+    #[test]
+    fn repeated_exports_skip_or_number_existing_files() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let first = destination.path().join("photo.jpg");
+        let paths = [photo(source.path(), "photo.insp")];
+        let repeat = |existing| export(inputs(&paths), destination.path(), existing);
+        assert_eq!(
+            outcomes(&repeat(ExistingFiles::Skip)),
+            ["exported photo.jpg"]
+        );
+        fs::write(&first, b"edited since").unwrap();
+        for (existing, outcome) in [
+            (ExistingFiles::Skip, "skipped photo.jpg"),
+            (ExistingFiles::KeepBoth, "exported photo-2.jpg"),
+            (ExistingFiles::KeepBoth, "exported photo-3.jpg"),
+            (ExistingFiles::Skip, "skipped photo.jpg"),
+        ] {
+            assert_eq!(outcomes(&repeat(existing)), [outcome]);
+        }
+        assert_eq!(fs::read(&first).unwrap(), b"edited since");
+        assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 3);
+
+        // Skipping comes before reading the photo, so it takes no time.
+        fs::write(&paths[0], b"not a photo").unwrap();
+        assert_eq!(
+            outcomes(&repeat(ExistingFiles::Skip)),
+            ["skipped photo.jpg"]
+        );
+        assert_eq!(outcomes(&repeat(ExistingFiles::KeepBoth)), ["failed"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_that_appear_during_an_export_are_kept() {
+        let source = tempfile::tempdir().unwrap();
+        let input = photo(source.path(), "photo.insp");
+        let bytes = fs::read(&input).unwrap();
+        // Hand the photo over through a pipe, so that the other file appears
+        // after the first check and before the photo can be stitched.
+        for (existing, outcome, count) in [
+            (ExistingFiles::Skip, "skipped piped.jpg", 1),
+            (ExistingFiles::KeepBoth, "exported piped-2.jpg", 2),
+        ] {
+            let destination = tempfile::tempdir().unwrap();
+            let pipe = source.path().join("piped.insp");
+            let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+            assert!(made.unwrap().success());
+            let taken = destination.path().join("piped.jpg");
+            let results = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    // Opening waits until the export starts reading.
+                    let mut writer = fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+                    fs::write(&taken, b"other file").unwrap();
+                    writer.write_all(&bytes).unwrap();
+                });
+                export(
+                    inputs(std::slice::from_ref(&pipe)),
+                    destination.path(),
+                    existing,
+                )
+            });
+            assert_eq!(outcomes(&results), [outcome]);
+            assert_eq!(fs::read(&taken).unwrap(), b"other file");
+            // No temporary file is left behind.
+            assert_eq!(fs::read_dir(destination.path()).unwrap().count(), count);
+            fs::remove_file(&pipe).unwrap();
+        }
+    }
+
+    #[test]
+    fn selected_files_with_the_same_output_name_are_all_exported() {
+        let source = tempfile::tempdir().unwrap();
+        let paths = [
+            photo(source.path(), "photo.insp"),
+            photo(source.path(), "photo.INSP"),
+            photo(source.path(), "photo-2.insp"),
+        ];
+        let names = ["photo.jpg", "photo-3.jpg", "photo-2.jpg"];
+        for existing in [ExistingFiles::Skip, ExistingFiles::KeepBoth] {
+            let destination = tempfile::tempdir().unwrap();
+            let results = export(inputs(&paths), destination.path(), existing);
+            assert_eq!(
+                outcomes(&results),
+                names.map(|name| format!("exported {name}"))
+            );
+        }
+
+        // The first photo was exported on its own before the others.
+        let destination = tempfile::tempdir().unwrap();
+        export(inputs(&paths[..1]), destination.path(), ExistingFiles::Skip);
+        let results = export(inputs(&paths), destination.path(), ExistingFiles::Skip);
+        assert_eq!(
+            outcomes(&results),
+            [
+                "skipped photo.jpg",
+                "exported photo-3.jpg",
+                "exported photo-2.jpg"
+            ]
+        );
+        let results = export(inputs(&paths), destination.path(), ExistingFiles::Skip);
+        assert_eq!(
+            outcomes(&results),
+            names.map(|name| format!("skipped {name}"))
+        );
+
+        // Retrying the second photo doesn't mistake the first one's export
+        // for its own.
+        let destination = tempfile::tempdir().unwrap();
+        export(inputs(&paths[..1]), destination.path(), ExistingFiles::Skip);
+        let mut retry = inputs(&paths);
+        retry[0].done = true;
+        retry[2].done = true;
+        let mut updated = Vec::new();
+        let results = run_batch(
+            retry,
+            destination.path().into(),
+            ExistingFiles::Skip,
+            &AtomicBool::new(false),
+            |update| {
+                if let ExportUpdate::Finished { index, .. } = update {
+                    updated.push(index);
+                }
+            },
+        )
+        .unwrap();
+        assert!(results[0].is_none() && results[2].is_none());
+        let result = results[1].clone().unwrap();
+        assert_eq!(outcomes(&[result]), ["exported photo-3.jpg"]);
+        assert_eq!(updated, [1]);
+    }
+
+    #[test]
+    fn names_that_differ_in_case_are_kept_apart() {
+        let paths = ["/a/photo.insp", "/a/PHOTO.insp", "/a/photo.insv"].map(PathBuf::from);
+        let names: Vec<_> = output_names(&inputs(&paths))
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            names,
+            ["photo.jpg", "PHOTO-2.jpg", "photo.mp4"].map(PathBuf::from)
+        );
     }
 
     fn view(yaw: f32, aspect: &str) -> FlatView {

@@ -2,13 +2,14 @@
 use std::{
     ffi::OsStr,
     fs::FileTimes,
-    io::{Cursor, ErrorKind, Write},
+    io::{Cursor, Write},
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
     time::SystemTime,
 };
 
 use super::check_cancelled;
+use crate::publish::{Existing, publish, publish_first_free};
 use anyhow::{Context, Result, ensure};
 use exif::{Context as ExifContext, Field, In, Tag, Value, experimental::Writer};
 use image::{ImageEncoder, RgbImage, codecs::jpeg::JpegEncoder};
@@ -156,20 +157,21 @@ fn prepare_jpeg(
     Ok(temp)
 }
 
-/// Publish a full sphere with Photo Sphere metadata.
+/// Publish a full sphere with Photo Sphere metadata and return its path.
 pub(super) fn write_panorama(
     source: &[u8],
     panorama: &RgbImage,
     output: &Path,
+    existing: Existing,
     modified: SystemTime,
     cancelled: &AtomicBool,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let (width, height) = panorama.dimensions();
     let directory = output
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    prepare_jpeg(
+    let temp = prepare_jpeg(
         source,
         panorama,
         None,
@@ -177,10 +179,8 @@ pub(super) fn write_panorama(
         directory,
         modified,
         cancelled,
-    )?
-    .persist_noclobber(output)
-    .with_context(|| format!("Could not publish {}", output.display()))?;
-    Ok(())
+    )?;
+    publish(temp, output, existing)
 }
 
 /// Publish a flat photo as `<stem>-view-<number>.jpg` using the first free
@@ -194,7 +194,7 @@ pub(crate) fn write_view(
     modified: SystemTime,
     cancelled: &AtomicBool,
 ) -> Result<PathBuf> {
-    let mut temp = prepare_jpeg(
+    let temp = prepare_jpeg(
         source,
         photo,
         icc_profile,
@@ -203,20 +203,10 @@ pub(crate) fn write_view(
         modified,
         cancelled,
     )?;
-    for number in 1_u32.. {
+    let names = (1_u32..).map(|number| {
         let mut name = stem.to_owned();
         name.push(format!("-view-{number}.jpg"));
-        let output = directory.join(name);
-        // Publishing fails if the name is taken, even by a file created since
-        // the previous attempt.
-        match temp.persist_noclobber(&output) {
-            Ok(_) => return Ok(output),
-            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => temp = error.file,
-            Err(error) => {
-                return Err(error)
-                    .with_context(|| format!("Could not publish {}", output.display()));
-            }
-        }
-    }
-    anyhow::bail!("Could not find a free filename for this view")
+        directory.join(name)
+    });
+    publish_first_free(temp, names)
 }

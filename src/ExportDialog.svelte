@@ -9,6 +9,7 @@
   type Media = { name: string; path: string; kind: string; correction: Correction | null };
   type ExportResult =
     | { status: "exported"; output: string; width: number; height: number }
+    | { status: "skipped"; output: string }
     | { status: "failed"; error: string }
     | { status: "cancelled" };
   type Item = Media & { fraction?: number; result: ExportResult | { status: "pending" | "exporting" } };
@@ -28,6 +29,7 @@
   let dialog: HTMLDialogElement;
   let items = $state<Item[]>(untrack(() => media.map(item => ({ ...item, result: { status: "pending" } }))));
   let folder = $state(untrack(() => destination));
+  let existing = $state<"skip" | "keepBoth">("skip");
   let choosing = $state(false);
   let running = $state(false);
   let started = $state(false);
@@ -37,10 +39,13 @@
   let run = 0;
 
   const exported = $derived(items.filter(item => item.result.status === "exported").length);
+  const skipped = $derived(items.filter(item => item.result.status === "skipped").length);
   const failed = $derived(items.filter(item => item.result.status === "failed").length);
   const cancelled = $derived(items.filter(item => item.result.status === "cancelled").length);
   const current = $derived(items.find(item => item.result.status === "exporting"));
-  const remaining = $derived(items.length - exported);
+  const remaining = $derived(items.length - exported - skipped);
+  const otherResults = $derived([[skipped, "skipped"], [failed, "failed"], [cancelled, "cancelled"]]
+    .filter(([count]) => count).map(([count, label]) => `${count} ${label}`).join(" · "));
   const videos = $derived(items.filter(item => item.kind === "insv").length);
   const noun = $derived(videos === 0 ? "photo" : videos === items.length ? "video" : "file");
 
@@ -74,7 +79,10 @@
 
   async function startExport() {
     if (deviceRemoved || running || choosing || !folder || !remaining) return;
-    const pending = items.filter(item => item.result.status !== "exported");
+    const isDone = (item: Item) => item.result.status === "exported" || item.result.status === "skipped";
+    const pending = items.filter(item => !isDone(item));
+    // Send every file, as the names of the others depend on finished ones.
+    const inputs = items.map(item => ({ path: item.path, correction: item.correction, done: isDone(item) }));
     for (const item of pending) { item.result = { status: "pending" }; item.fraction = 0; }
     const request = ++run;
     running = true;
@@ -85,7 +93,7 @@
     const onUpdate = new Channel<ExportUpdate>();
     onUpdate.onmessage = update => {
       if (!running || run !== request) return;
-      const item = pending[update.index];
+      const item = items[update.index];
       if (update.type === "started") {
         started = true;
         item.result = { status: "exporting" };
@@ -96,12 +104,13 @@
       }
     };
     try {
-      const results = await invoke<ExportResult[]>("export_batch", {
-        inputs: pending.map(({ path, correction }) => ({ path, correction })),
+      const results = await invoke<(ExportResult | null)[]>("export_batch", {
+        inputs,
         destination: folder,
+        existing,
         onUpdate,
       });
-      results.forEach((result, index) => pending[index].result = result);
+      results.forEach((result, index) => { if (result) items[index].result = result; });
     } catch (reason) {
       error = String(reason);
       for (const item of pending) {
@@ -150,13 +159,18 @@
       <span class="folder-path" title={folder || undefined}>{folder || "Choose where to save your exports"}</span>
       <button class="secondary" disabled={running || choosing || remaining === 0} onclick={chooseDestination}>{choosing ? "Choosing…" : folder ? "Change" : "Choose folder"}</button>
     </div>
-    <p>Existing files are preserved. Exports retain capture timestamps.</p>
+    <fieldset disabled={running || choosing || remaining === 0}>
+      <legend>If a file already exists</legend>
+      <label><input type="radio" value="skip" bind:group={existing} /> Skip</label>
+      <label><input type="radio" value="keepBoth" bind:group={existing} /> Keep both</label>
+    </fieldset>
+    <p>{existing === "skip" ? "Files that are already in the folder are not exported again." : "A new export gets a number if its name is taken, such as photo-2.jpg."} Existing files are never replaced.</p>
   </section>
 
   {#if attempted}
     <section class="progress" aria-live="polite">
-      <div class="progress-heading"><strong>{exported} of {items.length} exported</strong><span>{failed ? `${failed} failed` : ""}{failed && cancelled ? " · " : ""}{cancelled ? `${cancelled} cancelled` : ""}</span></div>
-      <progress max={items.length} value={exported + failed + (current?.fraction ?? 0)} aria-label="Files processed"></progress>
+      <div class="progress-heading"><strong>{exported} of {items.length} exported</strong><span>{otherResults}</span></div>
+      <progress max={items.length} value={exported + skipped + failed + (current?.fraction ?? 0)} aria-label="Files processed"></progress>
       {#if running}<p>{stopping ? "Cancelling export…" : current ? `Stitching ${current.name}…${current.kind === "insv" ? ` ${Math.round((current.fraction ?? 0) * 100)}%` : ""}` : "Preparing export…"}</p>{/if}
     </section>
   {/if}
@@ -168,6 +182,8 @@
           <strong title={item.name}>{item.name}</strong>
           {#if item.result.status === "exported"}
             <small title={item.result.output}>{item.result.width} × {item.result.height} · {item.result.output}</small>
+          {:else if item.result.status === "skipped"}
+            <small title={item.result.output}>Already exists · {item.result.output}</small>
           {:else if item.result.status === "failed"}
             <small class="failure">{item.result.error}</small>
           {:else}
@@ -176,6 +192,7 @@
         </div>
         <span class={["status", item.result.status]}>
           {#if item.result.status === "exported"}Saved
+          {:else if item.result.status === "skipped"}Skipped
           {:else if item.result.status === "failed"}Failed
           {:else if item.result.status === "exporting"}Stitching…
           {:else if item.result.status === "cancelled"}Cancelled
@@ -220,6 +237,11 @@
   .destination { padding: 16px 20px; }
   .folder-picker { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
   .folder-path { flex: 1; min-width: 0; padding: 10px 11px; border-radius: 5px; border: 1px solid #35404f; background: #11151b; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+  fieldset { display: flex; align-items: center; gap: 16px; margin: 14px 0 6px; padding: 0; border: 0; font-size: 12px; }
+  legend { float: left; padding: 0; font-weight: 600; }
+  fieldset label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  fieldset input { margin: 0; accent-color: #a9c0ff; }
+  fieldset:disabled label { cursor: default; opacity: .6; }
   .progress { padding: 0 20px 14px; }
   .progress-heading { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
   .progress-heading span { color: #a0aabb; }

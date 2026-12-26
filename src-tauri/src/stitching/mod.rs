@@ -15,13 +15,14 @@ pub(crate) use video::{VideoGeometry, VideoProjector};
 use std::{
     fs,
     io::{Cursor, Read, Seek, SeekFrom},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
 use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, ImageReader, RgbImage};
 
+use crate::publish::{Existing, check_available};
 use calibration::Calibration;
 use orientation::HorizonFrame;
 
@@ -163,21 +164,22 @@ pub(crate) fn stitch_embedded_thumbnail(
 /// Stitch and atomically publish a JPEG with Photo Sphere metadata.
 /// Existing files are protected even if multiple exports use the same path.
 pub fn export_insp(input: &Path, output: &Path, options: StitchOptions) -> Result<(u32, u32)> {
-    export_insp_cancellable(input, output, options, &AtomicBool::new(false))
+    let cancelled = AtomicBool::new(false);
+    let (_, dimensions) =
+        export_insp_cancellable(input, output, Existing::Refuse, options, &cancelled)?;
+    Ok(dimensions)
 }
 
+/// Returns the published path, which has a number if `existing` asks for one.
 pub(crate) fn export_insp_cancellable(
     input: &Path,
     output: &Path,
+    existing: Existing,
     options: StitchOptions,
     cancelled: &AtomicBool,
-) -> Result<(u32, u32)> {
+) -> Result<(PathBuf, (u32, u32))> {
     check_cancelled(cancelled)?;
-    ensure!(
-        !output.try_exists()?,
-        "Output already exists: {}",
-        output.display()
-    );
+    check_available(output, existing)?;
     ensure!(
         output
             .extension()
@@ -192,8 +194,9 @@ pub(crate) fn export_insp_cancellable(
     let source = fs::read(input).with_context(|| format!("Could not read {}", input.display()))?;
     let panorama = stitch_bytes_cancellable(&source, options, cancelled)?;
     check_cancelled(cancelled)?;
-    metadata::write_panorama(&source, &panorama, output, modified, cancelled)?;
-    Ok(panorama.dimensions())
+    let output =
+        metadata::write_panorama(&source, &panorama, output, existing, modified, cancelled)?;
+    Ok((output, panorama.dimensions()))
 }
 
 #[cfg(test)]

@@ -32,7 +32,7 @@ This build requires OpenCV 5.1. If Pacman reports an incompatible version, use t
 - Automatically stitch an INSP into a 3072 × 1536 interactive panorama. View complete JPEG photo spheres directly using their GPano metadata.
 - Choose the front of an INSP panorama and correct its tilt and roll. Previews and exports use the same correction.
 - Frame part of a photo in the 360° preview and save it as a normal 16:9, 1:1 or 9:16 JPEG that anyone can open.
-- Export single or multiple original Insta360 ONE INSP photos into full-resolution JPEG photo spheres, with background processing, cancellation, per-photo results and safe retries. The native command-line tool uses the same processing engine.
+- Export single or multiple original Insta360 ONE INSP photos into full-resolution JPEG photo spheres, with background processing, cancellation, per-photo results and safe retries. Repeat an export to add only the new photos. The native command-line tool uses the same processing engine.
 - Play supported INSV clips interactively in 360° or as the original dual-fisheye video, with seeking and audio. Export full-resolution spherical MP4s with capture timestamps and progress.
 
 The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
@@ -111,15 +111,17 @@ Orbit renders the photo from the full-resolution original, not from the preview.
 
 Preview an INSP and select **Export this photo**, or use the checkboxes in the library to select multiple INSP files and choose **Export _N_ selected** in the bar below the library. **Export this photo** always exports the previewed photo, regardless of the checkboxes. The selection checkbox selects every exportable INSP or INSV in the current unfiltered folder. Then pick a destination folder using the native folder dialog.
 
-Orbit exports each selected photo at its original resolution and automatically levels its horizon, with any [front and horizon correction](#setting-the-front-and-horizon) you made. The output uses the original filename with a `.jpg` extension, retaining capture EXIF and Photo Sphere XMP for interactive viewers such as Google Photos. Existing destination files are protected.
+Orbit exports each selected photo at its original resolution and automatically levels its horizon, with any [front and horizon correction](#setting-the-front-and-horizon) you made. The output uses the original filename with a `.jpg` extension, retaining capture EXIF and Photo Sphere XMP for interactive viewers such as Google Photos.
 
-The export dialog shows the current photo, progress and individual results. **Cancel export** stops processing at the next available cancellation checkpoint. Completed JPEGs remain available, and cancelled or failed photos can be retried from the dialog. Choose a different destination if a filename already exists there.
+Choose what happens **If a file already exists** in the destination folder. **Skip** leaves out photos that were exported there before, without stitching them again, so you can select a whole folder after taking new photos. **Keep both** adds a number to the new name, such as `photo-2.jpg`. Use it to export a photo again after changing its front or horizon. Existing files are compared by name and never replaced.
+
+The export dialog shows the current photo, progress and individual results. **Cancel export** stops processing at the next available cancellation checkpoint. Completed JPEGs remain available, and cancelled or failed photos can be retried from the dialog. Skipped photos are counted separately and are not retried.
 
 ## Playing and exporting video
 
 Select a legacy ONE INSV clip to open the interactive video preview. Press Play, seek with the timeline, drag to look around, or switch between **360°** and **Original**. The same decoder and audio track stay active across preview modes. Orbit streams the selected file directly to the webview through a local, seekable media session, and uses WebGL to stitch the two lenses during playback. Even multi-gigabyte recordings require no full-file conversion or copy before viewing.
 
-Select **Export this video** or check video files alongside INSP photos and choose a destination. Video exports use the source resolution and frame rate, H.264 with AAC audio, capture timestamps, and [Spatial Media V2 spherical metadata](https://github.com/google/spatial-media/blob/master/docs/spherical-video-v2-rfc.md). The dialog reports per-video progress and supports cancellation and safe retries. Export maps are computed once and reused for each frame, with a fixed overlap blend. The initial orientation is leveled using the first 500 ms of valid accelerometer samples when available.
+Select **Export this video** or check video files alongside INSP photos and choose a destination. Video exports use the source resolution and frame rate, H.264 with AAC audio, capture timestamps, and [Spatial Media V2 spherical metadata](https://github.com/google/spatial-media/blob/master/docs/spherical-video-v2-rfc.md). The dialog offers the same choice for existing files, reports per-video progress and supports cancellation and safe retries. Export maps are computed once and reused for each frame, with a fixed overlap blend. The initial orientation is leveled using the first 500 ms of valid accelerometer samples when available.
 
 The initial video implementation supports the original ONE's single-stream dual-fisheye layout and legacy `n2_` calibration. It uses a fixed initial horizon throughout the clip. Per-frame gyro stabilization, optical-flow seam refinement for motion, reframed flat video export, and multi-stream cameras are future work. A moving camera can introduce tilt after the start of the clip.
 
