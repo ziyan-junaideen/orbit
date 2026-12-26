@@ -6,6 +6,7 @@ mod capture_time;
 mod devices;
 mod export;
 mod library;
+mod originals;
 mod publish;
 pub mod stitching;
 pub mod video;
@@ -36,6 +37,17 @@ async fn mount_device(device_path: String) -> Result<String, String> {
     spawn_blocking(move || devices::mount_device(device_path))
         .await
         .map_err(|error| error.to_string())?
+}
+
+/// Waits for its turn like an export, so a device in use is never ejected.
+#[tauri::command]
+async fn eject_device(
+    mount_path: String,
+    state: tauri::State<'_, export::ExportState>,
+) -> Result<(), String> {
+    state
+        .run(move |_| devices::eject(&mount_path).map_err(anyhow::Error::msg))
+        .await
 }
 
 #[cfg(target_os = "linux")]
@@ -181,6 +193,7 @@ pub fn run() {
             launch_target,
             mounted_sources,
             mount_device,
+            eject_device,
             camera_networks,
             set_camera_clock,
             list_folder,
@@ -192,6 +205,8 @@ pub fn run() {
             video_thumbnail,
             open_video,
             close_video,
+            originals::list_originals,
+            originals::copy_originals,
             export::export_batch,
             export::save_view,
             export::cancel_export,

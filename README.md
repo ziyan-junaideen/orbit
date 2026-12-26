@@ -1,6 +1,6 @@
 # Orbit
 
-Browse, preview, stitch and export 360° media on Linux. Orbit processes files locally and supports INSP photos and single-stream INSV videos from the original Insta360 ONE.
+Browse, back up, preview, stitch and export 360° media on Linux. Orbit processes files locally and supports INSP photos and single-stream INSV videos from the original Insta360 ONE.
 
 ![Orbit browsing a camera library of generated sample landscapes as a grid, with one open in the interactive 360° preview](docs/screenshot.png)
 
@@ -27,6 +27,7 @@ This build requires OpenCV 5.1. If Pacman reports an incompatible version, use t
 ## Features
 
 - Detect USB cameras and removable storage automatically using UDisks2 and Linux mount information. Mount connected storage from the start screen or source menu and open an attached camera's `DCIM` folder directly.
+- Copy originals from a camera or memory card into folders by capture date. Each copy is verified, files that are already backed up are skipped, and the device can be ejected afterwards.
 - Browse local folders with lazily loaded photo and video thumbnails, dimensions, capture dates, video durations, filename search, media-type filters and name/date/size sorting.
 - Decode INSP and JPEG photos on a background Rust thread and show their original image and dimensions.
 - Automatically stitch an INSP into a 3072 × 1536 interactive panorama. View complete JPEG photo spheres directly using their GPano metadata.
@@ -64,6 +65,18 @@ The selection checkbox selects matching exportable INSP photos and INSV videos i
 A check mark above a line shows the files that Orbit has exported on this computer. Point at it to see when and where the latest export was saved, or open the file details below the preview. Select the crossed-out check mark beside the filter button to list only INSP photos and INSV videos that are not exported yet.
 
 The mark records that a file was exported, so it stays when you move or delete the export. Orbit recognizes files by filename and size, in any folder. A new recording that reuses an old filename is not marked, and nothing is written to the camera. Saved flat views, skipped files and exports made with Orbit 0.3.0 or earlier are not marked.
+
+## Backing up originals
+
+Open a camera or memory card and choose **Copy all originals…** below the library, or select files and choose **Copy originals…**. Then pick a backup folder on another disk. Orbit remembers it for next time.
+
+Copying everything covers the folder that is open. It includes DNG, MP4 and LRV files, which the library does not show, but not subfolders. Files go into a folder for the day they were captured, such as `2026-12-24`, using the [local capture time](#browsing-the-library). Without one, Orbit uses the date in the camera's filename, or else the file's modification date.
+
+Copies are identical to the originals and keep their names and modification times. Orbit reads each copy back from the disk and compares it with the original before giving it its final name, so cancelling or unplugging the camera leaves no partial files under those names. It checks that everything fits before copying.
+
+Repeat the copy after taking new photos to add only those. A file counts as copied if the folder for its day has one with the same name, size and modification time, or with identical content. If a different file has the name, the new copy gets a number, such as `photo-2.insp`. Nothing is replaced, and nothing on the camera is changed or deleted.
+
+Choose **Eject** when the copy is done, or **Eject** in the source menu at any other time, and unplug the device once Orbit says so. This uses UDisks2 and disconnects every partition of the device. Orbit does not eject a device while it is copying or exporting.
 
 ## Setting the camera clock
 

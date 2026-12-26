@@ -3,10 +3,13 @@
   import SourceIcon from "./SourceIcon.svelte";
   import type { Source } from "./sources";
 
-  let { sources, mounting, message, sourceError, onOpen, onChooseFolder, onSetClock, onRetry }: {
+  let { sources, mounting, ejecting, message, notice, sourceError, onOpen, onChooseFolder, onSetClock, onRetry }: {
     sources: Source[];
     mounting: string | null;
+    /** The device that is being ejected. */
+    ejecting: string | null;
     message: string;
+    notice: string;
     sourceError: string;
     onOpen: (source: Source) => void;
     onChooseFolder: () => void;
@@ -19,6 +22,7 @@
   <div class="content">
     <h1>Open 360° media</h1>
     {#if message}<p class="error" role="alert">{message}</p>{/if}
+    {#if notice}<p class="notice" role="status">{notice}</p>{/if}
     {#if sourceError}
       <p class="error" role="alert">{sourceError} <button class="link" onclick={onRetry}>Try again</button></p>
     {/if}
@@ -27,11 +31,11 @@
       <ul>
         {#each sources as source (source.id)}
           <li>
-            <button class="device" disabled={!source.browsePath && !!mounting} title={source.mountPath ?? undefined} onclick={() => onOpen(source)}>
+            <button class="device" disabled={(!source.browsePath && !!mounting) || ejecting === source.id} title={source.mountPath ?? undefined} onclick={() => onOpen(source)}>
               <span class="symbol"><SourceIcon camera={source.isCamera} /></span>
               <span class="label">
                 <strong>{source.name}</strong>
-                <small>{mounting === source.id ? "Mounting…" : source.mountPath ? "Ready to browse" : "Click to mount"}</small>
+                <small>{mounting === source.id ? "Mounting…" : ejecting === source.id ? "Ejecting…" : source.mountPath ? "Ready to browse" : "Click to mount"}</small>
               </span>
             </button>
           </li>
@@ -56,6 +60,7 @@
   h1 { margin: 0 0 8px; font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
   p { margin: 0 auto; max-width: 400px; color: #98a5b9; line-height: 1.6; }
   .error { margin-bottom: 14px; color: #ffb4a9; overflow-wrap: anywhere; }
+  .notice { margin-bottom: 14px; color: #a5dfc7; overflow-wrap: anywhere; }
   .link { padding: 0; border: 0; background: none; color: #9db7ff; text-decoration: underline; }
   ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; list-style: none; margin: 24px 0 0; padding: 0; }
   li { flex: 0 1 240px; min-width: 0; }

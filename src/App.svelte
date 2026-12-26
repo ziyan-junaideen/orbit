@@ -10,12 +10,13 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import Breadcrumbs from "./Breadcrumbs.svelte";
   import CameraClockDialog from "./CameraClockDialog.svelte";
+  import CopyDialog from "./CopyDialog.svelte";
   import ExportDialog from "./ExportDialog.svelte";
   import SourceMenu from "./SourceMenu.svelte";
   import StartScreen from "./StartScreen.svelte";
   import { saveCorrection, savedCorrections, type Correction } from "./correction";
   import { saveExport, savedExports, type ExportRecord } from "./exported";
-  import { fileKey } from "./file";
+  import { fileKey, sizeLabel } from "./file";
   import { withinMount, type Source } from "./sources";
   import { formatDuration, type VideoDetails } from "./video";
   import type { FlatView, SavedView } from "./view";
@@ -59,6 +60,12 @@
   let sortMode = $state<SortMode>("name-asc");
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   let exportEntries = $state<(Entry & { correction: Correction | null })[] | null>(null);
+  let copyJob = $state<{ originals: { name: string; path: string; size: number }[]; source: Source } | null>(null);
+  let copyDestination = $state(readSetting("copy-destination") ?? "");
+  let copyDeviceRemoved = $state(false);
+  let listingOriginals = $state(false);
+  let ejecting = $state<Source | null>(null);
+  let ejected = $state<Source | null>(null);
   let settingClock = $state(false);
   let exportDestination = $state("");
   let exportDeviceRemoved = $state(false);
@@ -94,10 +101,13 @@
 
   const browsing = $derived(!!folder || loadingFolder);
   const currentPath = $derived(pendingFolderPath ?? folder?.path ?? null);
-  const activeMount = $derived(sources.find(source => withinMount(currentPath, source.mountPath))?.mountPath ?? null);
+  const activeSource = $derived(sources.find(source => withinMount(currentPath, source.mountPath)) ?? null);
+  const activeMount = $derived(activeSource?.mountPath ?? null);
   const newSource = $derived(sources.find(source => announcedSources.has(source.id)));
   const startMessage = $derived(folderError || (disconnected && !sources.some(source => source.mountPath === disconnected?.mountPath)
     ? `${disconnected.name} was disconnected or unmounted. Reconnect it to browse its media.` : ""));
+  const startNotice = $derived(ejecting ? `Ejecting ${ejecting.name}…`
+    : ejected && !sources.some(source => source.mountPath === ejected?.mountPath) ? `${ejected.name} was ejected. You can unplug it now.` : "");
   const correction = $derived(selected ? correctionFor(selected) : null);
   const selectedExport = $derived(selected ? exportOf(selected) : undefined);
   const previewKind = $derived<PreviewKind>(selected?.kind !== "insp" || viewMode === "original" ? "original"
@@ -166,6 +176,55 @@
   function startExport(entries: Entry[]) {
     exportDeviceRemoved = false;
     exportEntries = entries.map(entry => ({ ...entry, correction: correctionFor(entry) }));
+  }
+
+  // `entries` are the checked files. Without them, copy everything in the folder.
+  async function startCopy(entries?: Entry[]) {
+    const source = activeSource;
+    if (!source || !folder || listingOriginals) return;
+    const request = folderRequest;
+    folderError = "";
+    listingOriginals = true;
+    try {
+      const originals = entries?.map(({ name, path, size }) => ({ name, path, size }))
+        ?? await invoke<{ name: string; path: string; size: number }[]>("list_originals", { path: folder.path });
+      if (request !== folderRequest) return;
+      copyDeviceRemoved = false;
+      copyJob = { originals, source };
+    } catch (error) {
+      if (request === folderRequest) folderError = String(error);
+    } finally {
+      listingOriginals = false;
+    }
+  }
+
+  // Throws if the device could not be ejected.
+  async function eject(source: Source) {
+    if (ejecting || !source.mountPath) return;
+    const path = currentPath;
+    ejecting = source;
+    mountError = "";
+    // Close the preview and stop reading thumbnails, which keep the device busy.
+    if (withinMount(path, source.mountPath)) closeFolder();
+    try {
+      await invoke("eject_device", { mountPath: source.mountPath });
+      ejected = source;
+      await refreshSources();
+    } catch (error) {
+      await refreshSources();
+      if (path && !browsing && sources.some(item => item.id === source.id)) await browse(path);
+      throw error;
+    } finally {
+      ejecting = null;
+    }
+  }
+
+  async function ejectSource(source: Source) {
+    try {
+      await eject(source);
+    } catch (error) {
+      mountError = String(error);
+    }
   }
 
   function markExported(file: { name: string; size: number }, output: string) {
@@ -260,11 +319,7 @@
           sourceError = "";
           const active = removed.find(source => withinMount(pendingFolderPath ?? folder?.path, source.mountPath));
           if (active) {
-            ++folderRequest;
-            pendingFolderPath = null;
-            loadingFolder = false;
-            clearLibrary();
-            folderError = "";
+            closeFolder();
             disconnected = active;
             announcedSources.clear();
           }
@@ -272,6 +327,10 @@
             exportEntries?.some(entry => withinMount(entry.path, source.mountPath)) ||
             withinMount(exportDestination, source.mountPath)
           )) exportDeviceRemoved = true;
+          // Ejecting is not a disconnection.
+          if (copyJob && removed.some(source => source.id !== ejecting?.id && source.id !== ejected?.id &&
+            (source.id === copyJob?.source.id || withinMount(copyDestination, source.mountPath))
+          )) copyDeviceRemoved = true;
         } catch (error) {
           sourceError = String(error);
         }
@@ -312,6 +371,15 @@
     expanded = false;
   }
 
+  /** Return to the start screen. */
+  function closeFolder() {
+    ++folderRequest;
+    pendingFolderPath = null;
+    loadingFolder = false;
+    clearLibrary();
+    folderError = "";
+  }
+
   async function browse(path: string, file: string | null = null) {
     const request = ++folderRequest;
     pendingFolderPath = path;
@@ -320,6 +388,7 @@
     folderError = "";
     mountError = "";
     disconnected = null;
+    ejected = null;
     for (const source of sources) if (withinMount(path, source.mountPath)) announcedSources.delete(source.id);
     loadingFolder = true;
     try {
@@ -382,7 +451,7 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (about.open || exportEntries || settingClock) return;
+    if (about.open || exportEntries || copyJob || settingClock) return;
     if (event.key === "Escape" && expanded && !event.defaultPrevented) expanded = false;
     // Up and down move by a row of tiles while the grid is visible.
     const row = gridView && !expanded && itemsElement ? getComputedStyle(itemsElement).gridTemplateColumns.split(" ").length : 1;
@@ -498,7 +567,7 @@
     // then index the remaining headers for capture-date sorting. Preview
     // and export requests pause the queue after the current read.
     try {
-      while (!loadingFolder && !processingPreview && !exportEntries && !expanded && selected?.kind !== "insv") {
+      while (!loadingFolder && !processingPreview && !exportEntries && !copyJob && !expanded && selected?.kind !== "insv") {
         const request = folderRequest;
         const thumbnailPath = [...visibleThumbnails].find(path => !thumbnails.has(path));
         const evict = thumbnails.size >= thumbnailCacheLimit ? [...thumbnails.keys()].find(path => !visibleThumbnails.has(path)) : undefined;
@@ -578,12 +647,6 @@
     void processLibraryMedia();
   }
 
-  function sizeLabel(size: number) {
-    return size >= 1024 * 1024
-      ? `${(size / (1024 * 1024)).toFixed(1)} MB`
-      : `${Math.max(1, Math.round(size / 1024))} KB`;
-  }
-
   onMount(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
@@ -642,7 +705,7 @@
       <img src="/favicon.png" alt="" /> <span>Orbit</span>
     </button>
     {#if browsing}
-      <SourceMenu {sources} path={currentPath} mounting={mountingDevice} {sourceError} onOpen={openSource} onChooseFolder={chooseFolder} onSetClock={() => settingClock = true} onRetry={refreshSources} />
+      <SourceMenu {sources} path={currentPath} mounting={mountingDevice} {sourceError} canEject={!savingView && !ejecting} onOpen={openSource} onEject={ejectSource} onChooseFolder={chooseFolder} onSetClock={() => settingClock = true} onRetry={refreshSources} />
     {:else}
       <span class="subtitle">360° media workspace</span>
     {/if}
@@ -761,7 +824,12 @@
           <div class="selection-bar">
             <span>{checkedEntries.length > checkedShownCount ? `${checkedEntries.length - checkedShownCount} hidden by filters` : ""}</span>
             <button class="text-button" onclick={() => checkedPaths.clear()}>Clear</button>
+            {#if activeSource}<button class="secondary" title="Copy the selected original files to a backup folder" disabled={loadingFolder || savingView || listingOriginals} onclick={() => startCopy(checkedEntries)}>Copy originals…</button>{/if}
             <button class="primary" disabled={loadingFolder || savingView} onclick={() => startExport(checkedEntries)}>Export {checkedEntries.length} selected</button>
+          </div>
+        {:else if activeSource && mediaEntries.length}
+          <div class="selection-bar backup">
+            <button class="secondary" title="Copy the original files in this folder that are not backed up yet" disabled={loadingFolder || savingView || listingOriginals} onclick={() => startCopy()}>Copy all originals…</button>
           </div>
         {/if}
       </section>
@@ -818,7 +886,7 @@
               {#await import("./VideoPreview.svelte")}
                 <div class="empty" role="status"><p>Loading video viewer…</p></div>
               {:then { default: VideoPreview }}
-                <VideoPreview path={selected.path} name={selected.name} suspended={!!exportEntries} onDetails={(details: VideoDetails) => selected && indexDetails(selected.path, details)} />
+                <VideoPreview path={selected.path} name={selected.name} suspended={!!exportEntries || !!copyJob} onDetails={(details: VideoDetails) => selected && indexDetails(selected.path, details)} />
               {:catch}
                 <div class="empty" role="alert">Could not load the video viewer.</div>
               {/await}
@@ -854,7 +922,7 @@
       </main>
     </div>
   {:else if !launching}
-    <StartScreen {sources} mounting={mountingDevice} message={mountError || startMessage} {sourceError} onOpen={openSource} onChooseFolder={chooseFolder} onSetClock={() => settingClock = true} onRetry={refreshSources} />
+    <StartScreen {sources} mounting={mountingDevice} ejecting={ejecting?.id ?? null} message={mountError || startMessage} notice={startNotice} {sourceError} onOpen={openSource} onChooseFolder={chooseFolder} onSetClock={() => settingClock = true} onRetry={refreshSources} />
   {/if}
 </div>
 
@@ -864,6 +932,12 @@
 
 {#if exportEntries}
   <ExportDialog media={exportEntries} destination={exportDestination} deviceRemoved={exportDeviceRemoved} onDestinationChange={path => exportDestination = path} onExported={markExported} onClose={() => { exportEntries = null; void processLibraryMedia(); }} />
+{/if}
+
+{#if copyJob}
+  {const job = $derived(copyJob)}
+  <CopyDialog originals={job.originals} source={job.source} destination={copyDestination} deviceRemoved={copyDeviceRemoved}
+    onDestinationChange={path => { copyDestination = path; saveSetting("copy-destination", path); }} onEject={() => eject(job.source)} onClose={() => { copyJob = null; void processLibraryMedia(); }} />
 {/if}
 
 <style>
@@ -956,7 +1030,9 @@
   .exported-mark svg { width: 13px; height: 13px; }
   .grid .exported-mark { position: absolute; top: 9px; right: 9px; }
   .video-badge { position: absolute; right: 4px; bottom: 4px; padding: 2px 5px; border-radius: 3px; background: #080b12cc; color: #e0e5ef; font-size: 10px; font-variant-numeric: tabular-nums; }
-  .selection-bar { display: flex; align-items: center; gap: 10px; padding: 10px 15px; border-top: 1px solid #415b91; background: #202c42; }
+  .selection-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 15px; border-top: 1px solid #415b91; background: #202c42; }
+  .selection-bar .primary, .selection-bar .secondary { flex: 1 0 auto; }
+  .selection-bar.backup { border-color: #303844; background: none; }
   .selection-bar span { flex: 1; min-width: 0; color: #b9c5d8; font-size: 11px; }
   .notice-bar { display: flex; align-items: center; gap: 12px; flex-shrink: 0; padding: 7px 20px; border-bottom: 1px solid #303844; background: #202c42; font-size: 12px; }
   .notice-bar span { min-width: 0; margin-right: auto; overflow-wrap: anywhere; }

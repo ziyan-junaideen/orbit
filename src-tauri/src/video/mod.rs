@@ -103,6 +103,19 @@ fn creation_time(data: &Probe) -> Option<String> {
         .map(|time| time.replace('T', " "))
 }
 
+fn local_creation_time(path: &Path, data: &Probe) -> Option<String> {
+    creation_time(data).map(|stored| {
+        capture_time::local(path, stored, |first| {
+            creation_time(&read_metadata(first).ok()?)
+        })
+    })
+}
+
+/// The local capture time of any video, including those Orbit can't play.
+pub(crate) fn capture_date(path: &Path) -> Option<String> {
+    local_creation_time(path, &read_metadata(path).ok()?)
+}
+
 pub fn probe(path: &Path) -> Result<VideoDetails> {
     check_insv(path)?;
     let data = read_metadata(path)?;
@@ -126,11 +139,7 @@ pub fn probe(path: &Path) -> Result<VideoDetails> {
         .into_iter()
         .find_map(|rate| rate_value(rate).map(|value| (rate.clone(), value)))
         .context("Unsupported video frame rate")?;
-    let capture_date = creation_time(&data).map(|stored| {
-        capture_time::local(path, stored, |first| {
-            creation_time(&read_metadata(first).ok()?)
-        })
-    });
+    let capture_date = local_creation_time(path, &data);
     Ok(VideoDetails {
         dimensions: (stream.width, stream.height),
         capture_date,

@@ -30,8 +30,9 @@ const MAX_PARALLEL_PHOTOS: usize = 4;
 pub struct ExportState(Mutex<Option<Arc<AtomicBool>>>);
 
 impl ExportState {
-    /// Run one batch or saved view at a time to bound memory usage.
-    async fn run<T: Send + 'static>(
+    /// Run one batch, saved view, copy or eject at a time. This bounds memory
+    /// usage, and keeps devices connected while they are in use.
+    pub(crate) async fn run<T: Send + 'static>(
         &self,
         export: impl FnOnce(&AtomicBool) -> Result<T> + Send + 'static,
     ) -> Result<T, String> {
@@ -39,7 +40,7 @@ impl ExportState {
         {
             let mut active = self.0.lock().map_err(|error| error.to_string())?;
             if active.is_some() {
-                return Err("An export is already running".to_owned());
+                return Err("Another export or copy is still running".to_owned());
             }
             *active = Some(cancelled.clone());
         }
@@ -183,7 +184,7 @@ fn export_media(
     })
 }
 
-fn open_destination(path: &Path) -> Result<PathBuf> {
+pub(crate) fn open_destination(path: &Path) -> Result<PathBuf> {
     let path = path
         .canonicalize()
         .context("Could not open the destination folder")?;

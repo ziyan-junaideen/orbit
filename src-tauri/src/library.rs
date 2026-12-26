@@ -97,6 +97,16 @@ fn media_kind(path: &Path) -> Option<MediaKind> {
     }
 }
 
+/// Whether a file is camera media, including types that Orbit can't show.
+pub(crate) fn is_original(path: &Path) -> bool {
+    media_kind(path).is_some()
+        || path.extension().is_some_and(|extension| {
+            ["dng", "mp4", "lrv"]
+                .iter()
+                .any(|kind| extension.eq_ignore_ascii_case(kind))
+        })
+}
+
 #[derive(Serialize, Debug)]
 pub struct LaunchTarget {
     folder: String,
@@ -304,6 +314,11 @@ pub fn photo_metadata(path: PathBuf) -> Result<PhotoDetails, String> {
     let mut reader = BufReader::new(File::open(&path).map_err(|error| error.to_string())?);
     let header = JpegHeader::read(&mut reader).map_err(|error| format!("{error:#}"))?;
     Ok(PhotoDetails::new(&path, &header))
+}
+
+/// The local capture time of a photo, if it is recorded.
+pub(crate) fn capture_date(path: &Path) -> Option<String> {
+    photo_metadata(path.to_owned()).ok()?.capture_date
 }
 
 #[cfg(target_os = "linux")]

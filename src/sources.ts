@@ -3,6 +3,7 @@ export type Source = {
   id: string;
   name: string;
   isCamera: boolean;
+  canEject: boolean;
   mountPath: string | null;
   browsePath: string | null;
   devicePath: string | null;

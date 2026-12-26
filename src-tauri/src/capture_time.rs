@@ -4,9 +4,12 @@
 //! The ONE X writes UTC to EXIF and MP4 metadata without saying so, and local
 //! time to the filename, as in `IMG_20261224_184758_00_222.insp`. The difference
 //! is the zone the camera was set to when it took the picture.
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
-use time::{Duration, PrimitiveDateTime, UtcOffset, macros::format_description};
+use time::{Date, Duration, PrimitiveDateTime, UtcOffset, macros::format_description};
 
 /// Files are named shortly before or after the time stored in them.
 const TOLERANCE: Duration = Duration::seconds(60);
@@ -49,16 +52,49 @@ fn parse(stored: &str) -> Option<PrimitiveDateTime> {
 /// Splits `IMG_20261224_184758_00_222` into the shared name and the file number.
 fn camera_name(path: &Path) -> Option<(&str, &str)> {
     let stem = path.file_stem()?.to_str()?;
-    (stem.starts_with("IMG_") || stem.starts_with("VID_"))
+    // LRV files are the camera's small previews of its videos.
+    ["IMG_", "VID_", "LRV_"]
+        .iter()
+        .any(|prefix| stem.starts_with(prefix))
         .then(|| stem.rsplit_once('_'))
         .flatten()
 }
 
-fn zone_offset(path: &Path, stored: PrimitiveDateTime) -> Option<Duration> {
+/// The local time in a camera's filename.
+fn named_time(path: &Path) -> Option<PrimitiveDateTime> {
     let (name, _) = camera_name(path)?;
     let format = format_description!("[year][month][day]_[hour][minute][second]");
-    let named = PrimitiveDateTime::parse(name.get(4..19)?, format).ok()?;
-    let difference = named - stored;
+    PrimitiveDateTime::parse(name.get(4..19)?, format).ok()
+}
+
+/// The date in a camera's filename, as `2026-12-24`.
+pub fn named_day(path: &Path) -> Option<String> {
+    Some(named_time(path)?.date().to_string())
+}
+
+/// The date of a capture time, if it is valid.
+pub fn day(time: &str) -> Option<String> {
+    let format = format_description!("[year]-[month]-[day]");
+    let date = Date::parse(time.get(..10)?, format).ok()?;
+    Some(date.to_string())
+}
+
+/// The date of a file's modification time in this computer's time zone.
+pub fn local_day(modified: SystemTime) -> Option<String> {
+    let time = time::OffsetDateTime::from(modified);
+    #[cfg(target_os = "linux")]
+    let offset = gio::glib::DateTime::from_unix_local(time.unix_timestamp())
+        .ok()?
+        .utc_offset()
+        .as_seconds();
+    #[cfg(not(target_os = "linux"))]
+    let offset = 0;
+    let offset = UtcOffset::from_whole_seconds(i32::try_from(offset).ok()?).ok()?;
+    Some(time.to_offset(offset).date().to_string())
+}
+
+fn zone_offset(path: &Path, stored: PrimitiveDateTime) -> Option<Duration> {
+    let difference = named_time(path)? - stored;
     // Every zone in use is a multiple of 15 minutes from UTC.
     let quarters = (difference.as_seconds_f64() / 900.0).round() as i64;
     let offset = Duration::minutes(quarters * 15);

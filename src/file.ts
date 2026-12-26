@@ -7,3 +7,10 @@
 export function fileKey(file: { name: string; size: number }) {
   return `${file.name}|${file.size}`;
 }
+
+export function sizeLabel(size: number) {
+  const megabytes = size / (1024 * 1024);
+  return megabytes >= 1024 ? `${(megabytes / 1024).toFixed(1)} GB`
+    : megabytes >= 1 ? `${megabytes.toFixed(1)} MB`
+    : `${Math.max(1, Math.round(size / 1024))} KB`;
+}

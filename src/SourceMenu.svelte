@@ -4,12 +4,15 @@
   import SourceIcon from "./SourceIcon.svelte";
   import { withinMount, type Source } from "./sources";
 
-  let { sources, path, mounting, sourceError, onOpen, onChooseFolder, onSetClock, onRetry }: {
+  let { sources, path, mounting, sourceError, canEject, onOpen, onEject, onChooseFolder, onSetClock, onRetry }: {
     sources: Source[];
     path: string | null;
     mounting: string | null;
     sourceError: string;
+    /** False while Orbit is using a device. */
+    canEject: boolean;
     onOpen: (source: Source) => void;
+    onEject: (source: Source) => void;
     onChooseFolder: () => void;
     onSetClock: () => void;
     onRetry: () => void;
@@ -91,6 +94,12 @@
         <button role="menuitem" onclick={onRetry}>Try again</button>
       {/if}
       <div class="separator" role="separator"></div>
+      {#if active?.canEject}
+        <button role="menuitem" disabled={!canEject} title="Unmount it so that it can be unplugged" onclick={() => choose(() => onEject(active))}>
+          <span class="symbol" aria-hidden="true">⏏</span>
+          <span class="name">Eject {active.name}</span>
+        </button>
+      {/if}
       <button role="menuitem" onclick={() => choose(onChooseFolder)}>
         <span class="symbol" aria-hidden="true">▤</span>
         <span class="name">Open folder…</span>

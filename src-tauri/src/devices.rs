@@ -7,6 +7,8 @@ pub struct Source {
     pub id: String,
     pub name: String,
     pub is_camera: bool,
+    /// UDisks2 can unmount and eject the device.
+    pub can_eject: bool,
     pub mount_path: Option<String>,
     pub browse_path: Option<String>,
     pub device_path: Option<String>,
@@ -38,12 +40,14 @@ mod linux {
     const FILESYSTEM: &str = "org.freedesktop.UDisks2.Filesystem";
     const MOUNTINFO: &str = "/proc/self/mountinfo";
     const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
+    const UNMOUNT_PATIENCE: Duration = Duration::from_secs(5);
 
     type Objects = HashMap<dbus::Path<'static>, HashMap<String, PropMap>>;
 
     #[derive(Debug)]
     struct Volume {
         device_path: String,
+        drive_path: dbus::Path<'static>,
         name: String,
         mount_paths: Vec<String>,
     }
@@ -97,6 +101,7 @@ mod linux {
                     .to_owned();
                 Some(Volume {
                     device_path: path.to_string(),
+                    drive_path: drive_path.clone(),
                     name,
                     mount_paths,
                 })
@@ -104,11 +109,14 @@ mod linux {
             .collect()
     }
 
-    fn volumes(connection: &Connection) -> Result<Vec<Volume>, dbus::Error> {
-        let objects = connection
+    fn objects(connection: &Connection) -> Result<Objects, dbus::Error> {
+        connection
             .with_proxy(UDISKS, ROOT, QUERY_TIMEOUT)
-            .get_managed_objects()?;
-        Ok(removable_volumes(&objects))
+            .get_managed_objects()
+    }
+
+    fn volumes(connection: &Connection) -> Result<Vec<Volume>, dbus::Error> {
+        Ok(removable_volumes(&objects(connection)?))
     }
 
     // mountinfo escapes whitespace and backslashes with octal sequences.
@@ -170,6 +178,7 @@ mod linux {
                     name.to_owned()
                 },
                 is_camera,
+                can_eject: external_mounts.contains(&mount_path),
                 mount_path: Some(mount_path),
                 browse_path: Some(browse_path.to_string_lossy().into_owned()),
                 device_path: None,
@@ -183,6 +192,7 @@ mod linux {
                 id: volume.device_path.clone(),
                 name: volume.name.clone(),
                 is_camera: false,
+                can_eject: false,
                 mount_path: None,
                 browse_path: None,
                 device_path: Some(volume.device_path.clone()),
@@ -223,6 +233,78 @@ mod linux {
             .0
             .to_string_lossy()
             .into_owned())
+    }
+
+    fn unmount(connection: &Connection, volume: &Volume) -> Result<(), String> {
+        let started = Instant::now();
+        loop {
+            // Unmounting first writes cached data, which can take a while.
+            let result: Result<(), _> = connection
+                .with_proxy(UDISKS, &volume.device_path, Duration::from_secs(600))
+                .method_call(FILESYSTEM, "Unmount", (PropMap::new(),));
+            let Err(error) = result else {
+                return Ok(());
+            };
+            match error.name() {
+                Some("org.freedesktop.UDisks2.Error.NotMounted") => return Ok(()),
+                // A thumbnail or video that Orbit was reading closes shortly.
+                Some("org.freedesktop.UDisks2.Error.DeviceBusy") => {
+                    if started.elapsed() >= UNMOUNT_PATIENCE {
+                        return Err("The device is in use by another program. Close its files and try again.".into());
+                    }
+                    thread::sleep(Duration::from_millis(250));
+                }
+                _ => return Err(format!("Could not unmount {}: {error}", volume.name)),
+            }
+        }
+    }
+
+    /// How to disconnect an unmounted drive. Ejecting a card leaves its reader
+    /// usable. USB drives that can't be ejected are turned off instead.
+    fn eject_method(drive: &PropMap) -> Option<&'static str> {
+        if flag(drive, "Ejectable") {
+            Some("Eject")
+        } else if flag(drive, "CanPowerOff") {
+            Some("PowerOff")
+        } else {
+            None
+        }
+    }
+
+    /// Unmount everything on the drive that is mounted at a path and eject it.
+    pub fn eject(mount_path: &str) -> Result<(), String> {
+        let connection = Connection::new_system().map_err(|error| error.to_string())?;
+        let objects = objects(&connection).map_err(|error| error.to_string())?;
+        let volumes = removable_volumes(&objects);
+        let drive_path = &volumes
+            .iter()
+            .find(|volume| volume.mount_paths.iter().any(|path| path == mount_path))
+            .ok_or("The device is no longer mounted.")?
+            .drive_path;
+        for volume in volumes
+            .iter()
+            .filter(|volume| volume.drive_path == *drive_path)
+        {
+            // Each call removes one of the places a filesystem is mounted.
+            for _ in &volume.mount_paths {
+                unmount(&connection, volume)?;
+            }
+        }
+        let method = objects
+            .get(drive_path)
+            .and_then(|interfaces| interfaces.get(DRIVE))
+            .and_then(eject_method);
+        if let Some(method) = method {
+            let (): () = connection
+                .with_proxy(UDISKS, drive_path, Duration::from_secs(60))
+                .method_call(DRIVE, method, (PropMap::new(),))
+                .map_err(|error| {
+                    format!(
+                        "The device was unmounted and can be unplugged, but not ejected: {error}"
+                    )
+                })?;
+        }
+        Ok(())
     }
 
     fn subscribe(dirty: &Rc<Cell<bool>>) -> Result<LocalConnection, dbus::Error> {
@@ -323,11 +405,13 @@ mod linux {
             let mounted = Volume {
                 name: "Camera Card".into(),
                 device_path: "/camera".into(),
+                drive_path: "/drive".into(),
                 mount_paths: vec![path.to_string_lossy().into_owned()],
             };
             let unmounted = Volume {
                 name: "USB card".into(),
                 device_path: "/card".into(),
+                drive_path: "/reader".into(),
                 mount_paths: vec![],
             };
             let volumes = [mounted, unmounted];
@@ -341,6 +425,7 @@ mod linux {
             assert_eq!(sources.len(), 2);
             assert_eq!(sources[0].name, "Camera (Camera Card)");
             assert!(sources[0].is_camera && !sources[1].is_camera);
+            assert!(sources[0].can_eject && !sources[1].can_eject);
             assert!(
                 sources[0]
                     .browse_path
@@ -398,7 +483,24 @@ mod linux {
             assert_eq!(volumes.len(), 1);
             assert_eq!(volumes[0].name, "SD card");
             assert_eq!(volumes[0].device_path, "/usb");
+            assert_eq!(volumes[0].drive_path, drive);
             assert_eq!(volumes[0].mount_paths, ["/mnt/SD card"]);
+        }
+
+        #[test]
+        fn ejects_media_and_turns_off_other_drives() {
+            use dbus::arg::Variant;
+
+            for (ejectable, can_power_off, expected) in [
+                (true, true, Some("Eject")),
+                (false, true, Some("PowerOff")),
+                (false, false, None),
+            ] {
+                let mut drive = PropMap::new();
+                drive.insert("Ejectable".into(), Variant(Box::new(ejectable)));
+                drive.insert("CanPowerOff".into(), Variant(Box::new(can_power_off)));
+                assert_eq!(eject_method(&drive), expected);
+            }
         }
 
         #[test]
@@ -428,7 +530,7 @@ mod linux {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{mount_device, sources, watch};
+pub use linux::{eject, mount_device, sources, watch};
 
 #[cfg(not(target_os = "linux"))]
 pub fn sources() -> Result<Vec<Source>, String> {
@@ -438,6 +540,11 @@ pub fn sources() -> Result<Vec<Source>, String> {
 #[cfg(not(target_os = "linux"))]
 pub fn mount_device(_: String) -> Result<String, String> {
     Err("Device mounting is supported on Linux.".into())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn eject(_: &str) -> Result<(), String> {
+    Err("Ejecting devices is supported on Linux.".into())
 }
 
 #[cfg(not(target_os = "linux"))]
