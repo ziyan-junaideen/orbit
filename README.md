@@ -119,7 +119,7 @@ Orbit exports each selected photo at its original resolution and automatically l
 
 Choose what happens **If a file already exists** in the destination folder. **Skip** leaves out photos that were exported there before, without stitching them again, so you can select a whole folder after taking new photos. **Keep both** adds a number to the new name, such as `photo-2.jpg`. Use it to export a photo again after changing its front or horizon. Existing files are compared by name and never replaced.
 
-The export dialog shows the current photo, progress and individual results. **Cancel export** stops processing at the next available cancellation checkpoint. Completed JPEGs remain available, and cancelled or failed photos can be retried from the dialog. Skipped photos are counted separately and are not retried. Once a file is exported, **Open folder** shows it in your file manager.
+Orbit stitches up to four photos at once, depending on the number of processor cores. Videos in the same selection follow one at a time. The export dialog shows progress and individual results. **Cancel export** stops processing at the next available cancellation checkpoint. Completed JPEGs remain available, and cancelled or failed photos can be retried from the dialog. Skipped photos are counted separately and are not retried. Once a file is exported, **Open folder** shows it in your file manager.
 
 ## Playing and exporting video
 

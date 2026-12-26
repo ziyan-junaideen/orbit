@@ -45,7 +45,16 @@
   const skipped = $derived(items.filter(item => item.result.status === "skipped").length);
   const failed = $derived(items.filter(item => item.result.status === "failed").length);
   const cancelled = $derived(items.filter(item => item.result.status === "cancelled").length);
-  const current = $derived(items.find(item => item.result.status === "exporting"));
+  // Several photos are stitched together, but only one video at a time.
+  const active = $derived(items.filter(item => item.result.status === "exporting"));
+  const activeFraction = $derived(active.reduce((total, item) => total + (item.fraction ?? 0), 0));
+  const activity = $derived.by(() => {
+    if (stopping) return "Cancelling export…";
+    if (active.length === 0) return "Preparing export…";
+    if (active.length > 1) return `Stitching ${active.length} photos…`;
+    const [item] = active;
+    return `Stitching ${item.name}…${item.kind === "insv" ? ` ${Math.round((item.fraction ?? 0) * 100)}%` : ""}`;
+  });
   const remaining = $derived(items.length - exported - skipped);
   const otherResults = $derived([[skipped, "skipped"], [failed, "failed"], [cancelled, "cancelled"]]
     .filter(([count]) => count).map(([count, label]) => `${count} ${label}`).join(" · "));
@@ -191,8 +200,8 @@
   {#if attempted}
     <section class="progress" aria-live="polite">
       <div class="progress-heading"><strong>{exported} of {items.length} exported</strong><span>{otherResults}</span></div>
-      <progress max={items.length} value={exported + skipped + failed + (current?.fraction ?? 0)} aria-label="Files processed"></progress>
-      {#if running}<p>{stopping ? "Cancelling export…" : current ? `Stitching ${current.name}…${current.kind === "insv" ? ` ${Math.round((current.fraction ?? 0) * 100)}%` : ""}` : "Preparing export…"}</p>{/if}
+      <progress max={items.length} value={exported + skipped + failed + activeFraction} aria-label="Files processed"></progress>
+      {#if running}<p>{activity}</p>{/if}
     </section>
   {/if}
 
