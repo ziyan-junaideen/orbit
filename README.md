@@ -6,16 +6,16 @@ Browse, preview, stitch and export 360° media on Linux. Orbit processes files l
 
 ## Install on Omarchy and Arch Linux
 
-[Download Orbit 0.3.0 for x86_64](https://github.com/ziyan-junaideen/orbit/releases/download/v0.3.0/orbit360-0.3.0-1-x86_64.pkg.tar.zst) or paste this block into a Bash terminal. It downloads the unsigned [GitHub release](https://github.com/ziyan-junaideen/orbit/releases/tag/v0.3.0), verifies its SHA-256 checksum and asks Pacman to install Orbit and its dependencies.
+[Download Orbit 0.4.0 for x86_64](https://github.com/ziyan-junaideen/orbit/releases/download/v0.4.0/orbit360-0.4.0-1-x86_64.pkg.tar.zst) or paste this block into a Bash terminal. It downloads the unsigned [GitHub release](https://github.com/ziyan-junaideen/orbit/releases/tag/v0.4.0), verifies its SHA-256 checksum and asks Pacman to install Orbit and its dependencies.
 
 ```bash
 (
   set -e
   file=$(mktemp --suffix=.pkg.tar.zst)
   trap 'unlink "$file"' EXIT
-  pkg=orbit360-0.3.0-1-x86_64.pkg.tar.zst
-  curl -fL "https://github.com/ziyan-junaideen/orbit/releases/download/v0.3.0/$pkg" -o "$file"
-  echo "5b80f4f1a1a35112faf293680daf895a8e8ed094f36aec56dbe082993d5f89ce  $file" | sha256sum --check -
+  pkg=orbit360-0.4.0-1-x86_64.pkg.tar.zst
+  curl -fL "https://github.com/ziyan-junaideen/orbit/releases/download/v0.4.0/$pkg" -o "$file"
+  echo "9a226135f1cbbec6f6a2cb3562eca1a9fc638eb51140eaea918276bd50a43092  $file" | sha256sum --check -
   sudo pacman -U --needed "$file"
 )
 ```
