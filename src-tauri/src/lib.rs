@@ -194,7 +194,8 @@ pub fn run() {
             close_video,
             export::export_batch,
             export::save_view,
-            export::cancel_export
+            export::cancel_export,
+            export::open_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running Orbit");

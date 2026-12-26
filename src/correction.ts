@@ -5,11 +5,7 @@ export type Correction = { heading: number; tilt: number; roll: number };
 
 const storageName = "orbit.corrections";
 
-/** Recognizes a photo on the camera and in copies of it, in any folder. */
-export function correctionKey(photo: { name: string; size: number }) {
-  return `${photo.name}|${photo.size}`;
-}
-
+/** Corrections by the `fileKey` of their photos. */
 export function savedCorrections(): Map<string, Correction> {
   const corrections = new Map<string, Correction>();
   try {

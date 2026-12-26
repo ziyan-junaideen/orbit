@@ -6,7 +6,7 @@
 
   import type { Correction } from "./correction";
 
-  type Media = { name: string; path: string; kind: string; correction: Correction | null };
+  type Media = { name: string; path: string; kind: string; size: number; correction: Correction | null };
   type ExportResult =
     | { status: "exported"; output: string; width: number; height: number }
     | { status: "skipped"; output: string }
@@ -18,11 +18,12 @@
     | { type: "finished"; index: number; result: ExportResult }
     | { type: "progress"; index: number; fraction: number };
 
-  let { media, destination, deviceRemoved, onDestinationChange, onClose }: {
+  let { media, destination, deviceRemoved, onDestinationChange, onExported, onClose }: {
     media: Media[];
     destination: string;
     deviceRemoved: boolean;
     onDestinationChange: (path: string) => void;
+    onExported: (file: Media, output: string) => void;
     onClose: () => void;
   } = $props();
 
@@ -36,6 +37,8 @@
   let stopping = $state(false);
   let attempted = $state(false);
   let error = $state("");
+  // The destination can change before a retry, so remember where files went.
+  let exportedFolder = $state("");
   let run = 0;
 
   const exported = $derived(items.filter(item => item.result.status === "exported").length);
@@ -77,6 +80,24 @@
     }
   }
 
+  // Progress updates and the final results both report finished files.
+  function finish(item: Item, result: ExportResult) {
+    if (result.status === "exported" && item.result.status !== "exported") {
+      exportedFolder = folder;
+      onExported(item, result.output);
+    }
+    item.result = result;
+  }
+
+  async function openFolder() {
+    error = "";
+    try {
+      await invoke("open_folder", { path: exportedFolder });
+    } catch (reason) {
+      error = String(reason);
+    }
+  }
+
   async function startExport() {
     if (deviceRemoved || running || choosing || !folder || !remaining) return;
     const isDone = (item: Item) => item.result.status === "exported" || item.result.status === "skipped";
@@ -100,7 +121,7 @@
       } else if (update.type === "progress") {
         item.fraction = Math.max(0, Math.min(1, update.fraction));
       } else {
-        item.result = update.result;
+        finish(item, update.result);
       }
     };
     try {
@@ -110,7 +131,7 @@
         existing,
         onUpdate,
       });
-      results.forEach((result, index) => { if (result) items[index].result = result; });
+      results.forEach((result, index) => { if (result) finish(items[index], result); });
     } catch (reason) {
       error = String(reason);
       for (const item of pending) {
@@ -207,6 +228,7 @@
   {#if attempted && !running && remaining > 0 && !deviceRemoved}<p class="retry-note">You can change the destination and retry unfinished files. Completed exports will be kept.</p>{/if}
 
   <footer>
+    {#if exportedFolder}<button class="secondary open-folder" title={exportedFolder} onclick={openFolder}>Open folder</button>{/if}
     {#if running}
       <button class="secondary" disabled={!started || stopping} onclick={stopExport}>{stopping ? "Cancelling…" : "Cancel export"}</button>
     {:else}
@@ -259,5 +281,6 @@
   .status.failed { color: #ffb4a9; background: #462d30; }
   .status.exporting { color: #c9d8ff; background: #324a73; }
   .retry-note, .error { padding: 12px 20px 0; }
+  .open-folder { margin-right: auto; }
   footer { justify-content: flex-end; margin-top: 16px; border-top: 1px solid #303844; }
 </style>

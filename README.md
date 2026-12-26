@@ -32,7 +32,7 @@ This build requires OpenCV 5.1. If Pacman reports an incompatible version, use t
 - Automatically stitch an INSP into a 3072 × 1536 interactive panorama. View complete JPEG photo spheres directly using their GPano metadata.
 - Choose the front of an INSP panorama and correct its tilt and roll. Previews and exports use the same correction.
 - Frame part of a photo in the 360° preview and save it as a normal 16:9, 1:1 or 9:16 JPEG that anyone can open.
-- Export single or multiple original Insta360 ONE INSP photos into full-resolution JPEG photo spheres, with background processing, cancellation, per-photo results and safe retries. Repeat an export to add only the new photos. The native command-line tool uses the same processing engine.
+- Export single or multiple original Insta360 ONE INSP photos into full-resolution JPEG photo spheres, with background processing, cancellation, per-photo results and safe retries. Repeat an export to add only the new photos, and see in the library which files were exported. The native command-line tool uses the same processing engine.
 - Play supported INSV clips interactively in 360° or as the original dual-fisheye video, with seeking and audio. Export full-resolution spherical MP4s with capture timestamps and progress.
 
 The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
@@ -60,6 +60,10 @@ Open a camera or folder to list its media immediately. Orbit loads thumbnails ne
 Photo dimensions and the EXIF capture date as recorded by the camera are read from JPEG headers in the background. FFprobe supplies video dimensions, duration, frame rate and capture timestamps. The ONE X records UTC inside its files and local time in their names, so Orbit uses the difference to show when each was taken in local time. Keep the original names for this to work. Files without capture metadata show their filesystem modification date. Use the search field and the filter and sort buttons beside it to find photos by name, type, date or size. Select a folder in the path above the search field to go back to it. The grid button switches between a detailed list and larger thumbnails, and dragging the divider beside the library resizes it. Orbit remembers both. Date sorting starts with filesystem dates while indexing and switches to capture dates as soon as indexing is complete.
 
 The selection checkbox selects matching exportable INSP photos and INSV videos in the filtered list. Previously checked files remain selected across filters, with the number of hidden selections shown in the selection bar below the library. Use **Clear** to clear the entire selection.
+
+A check mark above a line shows the files that Orbit has exported on this computer. Point at it to see when and where the latest export was saved, or open the file details below the preview. Select the crossed-out check mark beside the filter button to list only INSP photos and INSV videos that are not exported yet.
+
+The mark records that a file was exported, so it stays when you move or delete the export. Orbit recognizes files by filename and size, in any folder. A new recording that reuses an old filename is not marked, and nothing is written to the camera. Saved flat views, skipped files and exports made with Orbit 0.3.0 or earlier are not marked.
 
 ## Setting the camera clock
 
@@ -115,7 +119,7 @@ Orbit exports each selected photo at its original resolution and automatically l
 
 Choose what happens **If a file already exists** in the destination folder. **Skip** leaves out photos that were exported there before, without stitching them again, so you can select a whole folder after taking new photos. **Keep both** adds a number to the new name, such as `photo-2.jpg`. Use it to export a photo again after changing its front or horizon. Existing files are compared by name and never replaced.
 
-The export dialog shows the current photo, progress and individual results. **Cancel export** stops processing at the next available cancellation checkpoint. Completed JPEGs remain available, and cancelled or failed photos can be retried from the dialog. Skipped photos are counted separately and are not retried.
+The export dialog shows the current photo, progress and individual results. **Cancel export** stops processing at the next available cancellation checkpoint. Completed JPEGs remain available, and cancelled or failed photos can be retried from the dialog. Skipped photos are counted separately and are not retried. Once a file is exported, **Open folder** shows it in your file manager.
 
 ## Playing and exporting video
 

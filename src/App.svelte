@@ -13,7 +13,9 @@
   import ExportDialog from "./ExportDialog.svelte";
   import SourceMenu from "./SourceMenu.svelte";
   import StartScreen from "./StartScreen.svelte";
-  import { correctionKey, saveCorrection, savedCorrections, type Correction } from "./correction";
+  import { saveCorrection, savedCorrections, type Correction } from "./correction";
+  import { saveExport, savedExports, type ExportRecord } from "./exported";
+  import { fileKey } from "./file";
   import { withinMount, type Source } from "./sources";
   import { formatDuration, type VideoDetails } from "./video";
   import type { FlatView, SavedView } from "./view";
@@ -53,6 +55,7 @@
   let processingLibrary = false;
   let search = $state("");
   let mediaFilter = $state<MediaFilter>("all");
+  let hideExported = $state(false);
   let sortMode = $state<SortMode>("name-asc");
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   let exportEntries = $state<(Entry & { correction: Correction | null })[] | null>(null);
@@ -65,6 +68,7 @@
   let previews = $state.raw<Partial<Record<PreviewKind, Preview>>>({});
   let previewErrors = $state.raw<Partial<Record<PreviewKind, string>>>({});
   const corrections = new SvelteMap(savedCorrections());
+  const exportRecords = new SvelteMap(savedExports());
   let viewMode = $state<ViewMode>("original");
   let expanded = $state(false);
   let infoOpen = $state(false);
@@ -95,13 +99,14 @@
   const startMessage = $derived(folderError || (disconnected && !sources.some(source => source.mountPath === disconnected?.mountPath)
     ? `${disconnected.name} was disconnected or unmounted. Reconnect it to browse its media.` : ""));
   const correction = $derived(selected ? correctionFor(selected) : null);
+  const selectedExport = $derived(selected ? exportOf(selected) : undefined);
   const previewKind = $derived<PreviewKind>(selected?.kind !== "insp" || viewMode === "original" ? "original"
     : viewMode === "flat" && correction ? "corrected" : "panorama");
   const preview = $derived(previews[previewKind]);
   const previewError = $derived(previewErrors[previewKind]);
   const loadingPreview = $derived(!!selected && selected.kind !== "insv" && !preview && !previewError);
   const hasPanorama = $derived(selected?.kind === "insp" || previews.original?.isPanorama === true);
-  const filtered = $derived(!!search.trim() || mediaFilter !== "all");
+  const filtered = $derived(!!search.trim() || mediaFilter !== "all" || hideExported);
   const mediaEntries = $derived(folder?.entries.filter(entry => entry.kind !== "folder") ?? []);
   const entriesByPath = $derived(new Map((folder?.entries ?? []).map(entry => [entry.path, entry])));
   const metadataComplete = $derived(metadataCount === mediaEntries.length);
@@ -112,6 +117,7 @@
     const useCaptureDates = metadataComplete;
     return (folder?.entries ?? []).filter(entry =>
       entry.name.toLocaleLowerCase().includes(query) && (entry.kind === "folder" || mediaFilter === "all" || entry.kind === mediaFilter)
+      && !(hideExported && (entry.kind === "jpeg" || exportOf(entry)))
     ).sort((a, b) => compareEntries(a, b, sortMode, useCaptureDates));
   });
   const convertibleEntries = $derived(folder?.entries.filter(entry => entry.kind === "insp" || entry.kind === "insv") ?? []);
@@ -162,12 +168,33 @@
     exportEntries = entries.map(entry => ({ ...entry, correction: correctionFor(entry) }));
   }
 
+  function markExported(file: { name: string; size: number }, output: string) {
+    const key = fileKey(file);
+    const record = { output, date: Date.now() };
+    exportRecords.set(key, record);
+    saveExport(key, record);
+  }
+
+  function exportOf(entry: Entry) {
+    return entry.kind === "insp" || entry.kind === "insv" ? exportRecords.get(fileKey(entry)) : undefined;
+  }
+
+  function exportLabel({ output, date }: ExportRecord) {
+    return `${new Date(date).toLocaleString()} to ${output}`;
+  }
+
+  function clearFilters() {
+    search = "";
+    mediaFilter = "all";
+    hideExported = false;
+  }
+
   function correctionFor(entry: Entry) {
-    return entry.kind === "insp" ? corrections.get(correctionKey(entry)) ?? null : null;
+    return entry.kind === "insp" ? corrections.get(fileKey(entry)) ?? null : null;
   }
 
   function setCorrection(entry: Entry, next: Correction | null) {
-    const key = correctionKey(entry);
+    const key = fileKey(entry);
     if (next) corrections.set(key, next);
     else corrections.delete(key);
     saveCorrection(key, next);
@@ -288,10 +315,7 @@
   async function browse(path: string, file: string | null = null) {
     const request = ++folderRequest;
     pendingFolderPath = path;
-    if (path !== folder?.path) {
-      search = "";
-      mediaFilter = "all";
-    }
+    if (path !== folder?.path) clearFilters();
     clearLibrary();
     folderError = "";
     mountError = "";
@@ -673,6 +697,9 @@
                 <option value="all">All media</option><option value="insp">INSP photos</option><option value="jpeg">JPEG photos</option><option value="insv">INSV videos</option>
               </select>
             </span>
+            <button class={["icon-toggle", { changed: hideExported }]} aria-label="Not exported only" title={hideExported ? "Show all files" : "Show only files that are not exported"} aria-pressed={hideExported} disabled={loadingFolder} onclick={() => hideExported = !hideExported}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6.5 3 3 5-6M3 13.5h10M2 2l12 12" /></svg>
+            </button>
             <span class={["icon-select", { changed: sortMode !== "name-asc" }]}>
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 13V3M2.5 5.5 5 3l2.5 2.5M11 3v10M8.5 10.5 11 13l2.5-2.5" /></svg>
               <select aria-label="Sort library" title="Sort library" bind:value={sortMode} disabled={loadingFolder}>
@@ -698,9 +725,10 @@
           {:else if !folder?.entries.length}
             <p class="muted padded">No supported media in this folder.</p>
           {:else if shownEntries.length === 0}
-            <div class="padded"><p class="muted">No matching media.</p><button class="text-button" onclick={() => { search = ""; mediaFilter = "all"; }}>Clear filters</button></div>
+            <div class="padded"><p class="muted">No matching media.</p><button class="text-button" onclick={clearFilters}>Clear filters</button></div>
           {:else}
             {#each shownEntries as entry (entry.path)}
+              {const record = $derived(exportOf(entry))}
               <div class="file-row" data-path={entry.path}>
                 {#if entry.kind === "insp" || entry.kind === "insv"}
                   <input class="file-check" type="checkbox" checked={checkedPaths.has(entry.path)} aria-label={`Select ${entry.name} for export`} onchange={event => toggleChecked(entry.path, event.currentTarget.checked)} />
@@ -721,6 +749,9 @@
                       {#if dateLabel(entry)}<small title={dateLabel(entry, true)}>{dateLabel(entry)}</small>{/if}
                     {/if}
                   </span>
+                  {#if record}
+                    <span class="exported-mark" role="img" aria-label="Exported" title={`Exported ${exportLabel(record)}`}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6.5 3 3 5-6M3 13.5h10" /></svg></span>
+                  {/if}
                 </button>
               </div>
             {/each}
@@ -814,6 +845,7 @@
                 {#if selected.kind === "insp"}
                   <dt>Showing</dt><dd>{viewMode === "original" ? "Original dual-fisheye photo" : `Stitched panorama${preview ? ` · ${preview.width} × ${preview.height} preview` : ""}`}</dd>
                 {/if}
+                {#if selectedExport}<dt>Exported</dt><dd>{exportLabel(selectedExport)}</dd>{/if}
                 <dt>Location</dt><dd>{selected.path}</dd>
               </dl>
             {/if}
@@ -831,7 +863,7 @@
 {/if}
 
 {#if exportEntries}
-  <ExportDialog media={exportEntries} destination={exportDestination} deviceRemoved={exportDeviceRemoved} onDestinationChange={path => exportDestination = path} onClose={() => { exportEntries = null; void processLibraryMedia(); }} />
+  <ExportDialog media={exportEntries} destination={exportDestination} deviceRemoved={exportDeviceRemoved} onDestinationChange={path => exportDestination = path} onExported={markExported} onClose={() => { exportEntries = null; void processLibraryMedia(); }} />
 {/if}
 
 <style>
@@ -888,8 +920,9 @@
   .search { flex: 1; min-width: 0; font: inherit; font-size: 12px; color: #d8dfe9; border: 1px solid #35404f; border-radius: 5px; background: #11151b; padding: 8px 9px; }
   /* A native menu under an icon keeps search, filter and sort on one row. */
   .icon-select { position: relative; display: grid; place-items: center; flex: 0 0 34px; border: 1px solid #35404f; border-radius: 5px; background: #11151b; color: #a0aabb; }
-  .icon-select:hover { background: #242e3d; color: #e0e5ef; }
-  .icon-select.changed { border-color: #415b91; background: #263957; color: #c9d8ff; }
+  .icon-toggle { display: grid; place-items: center; flex: 0 0 34px; padding: 0; border: 1px solid #35404f; border-radius: 5px; background: #11151b; color: #a0aabb; }
+  .icon-select:hover, .icon-toggle:hover:not(:disabled) { background: #242e3d; color: #e0e5ef; }
+  .icon-select.changed, .icon-toggle.changed { border-color: #415b91; background: #263957; color: #c9d8ff; }
   .icon-select:focus-within { outline: 2px solid #8ca9ff; outline-offset: -1px; }
   .icon-select select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; font: inherit; cursor: pointer; }
   .search::placeholder { color: #98a5b9; }
@@ -919,6 +952,9 @@
   .grid .file-check { position: absolute; z-index: 1; top: 10px; left: 10px; margin: 0; }
   .grid .selection-spacer, .grid small { display: none; }
   .grid .file-name { font-size: 11px; }
+  .exported-mark { flex-shrink: 0; padding: 3px; border-radius: 4px; background: #233c35; color: #a5dfc7; }
+  .exported-mark svg { width: 13px; height: 13px; }
+  .grid .exported-mark { position: absolute; top: 9px; right: 9px; }
   .video-badge { position: absolute; right: 4px; bottom: 4px; padding: 2px 5px; border-radius: 3px; background: #080b12cc; color: #e0e5ef; font-size: 10px; font-variant-numeric: tabular-nums; }
   .selection-bar { display: flex; align-items: center; gap: 10px; padding: 10px 15px; border-top: 1px solid #415b91; background: #202c42; }
   .selection-bar span { flex: 1; min-width: 0; color: #b9c5d8; font-size: 11px; }

@@ -316,6 +316,31 @@ pub fn cancel_export(state: State<'_, ExportState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Show an export folder in the desktop's file manager.
+#[cfg(target_os = "linux")]
+fn show_folder(path: &Path) -> Result<()> {
+    use gio::prelude::FileExt;
+
+    // Only folders are opened, never a file that took the folder's place.
+    let folder = open_destination(path)?;
+    let uri = gio::File::for_path(folder).uri();
+    gio::AppInfo::launch_default_for_uri(&uri, gio::AppLaunchContext::NONE)
+        .context("Could not open the file manager")
+}
+
+#[cfg(not(target_os = "linux"))]
+fn show_folder(_path: &Path) -> Result<()> {
+    bail!("Opening the export folder is supported on Linux.")
+}
+
+#[tauri::command]
+pub async fn open_folder(path: PathBuf) -> Result<(), String> {
+    spawn_blocking(move || show_folder(&path))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("{error:#}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,6 +508,16 @@ mod tests {
         assert!(matches!(&results[2], Some(ExportResult::Cancelled)));
         assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 1);
         assert!(destination.path().join("first.jpg").is_file());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_folders_that_exist_are_shown() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = photo(directory.path(), "photo.insp");
+        for path in [file, directory.path().join("missing")] {
+            assert!(show_folder(&path).is_err());
+        }
     }
 
     #[test]
