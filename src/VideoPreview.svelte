@@ -146,22 +146,22 @@
 </div>
 
 <style>
-  .video-preview { width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; background: #11151b; }
-  .modes, .transport { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid #303844; flex-shrink: 0; }
-  .modes { justify-content: space-between; color: #98a5b9; font-size: 11px; }
-  .switch { display: flex; gap: 2px; background: #202733; padding: 3px; border-radius: 6px; border: 1px solid #35404f; }
-  .switch button { border: 0; background: transparent; border-radius: 4px; padding: 5px 12px; font-size: 12px; color: #a0aabb; }
-  .switch button.active { background: #384c70; color: #e1ebff; }
+  .video-preview { width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; background: var(--background, #11151b); }
+  .modes, .transport { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--border, #303844); flex-shrink: 0; }
+  .modes { justify-content: space-between; color: var(--text-muted, #98a5b9); font-size: 11px; }
+  .switch { display: flex; gap: 2px; background: var(--panel, #202733); padding: 3px; border-radius: 6px; border: 1px solid var(--border, #35404f); }
+  .switch button { border: 0; background: transparent; border-radius: 4px; padding: 5px 12px; font-size: 12px; color: var(--text-muted, #a0aabb); }
+  .switch button.active { background: var(--selected-strong, #384c70); color: var(--text, #e1ebff); }
   .stage { position: relative; display: grid; min-height: 0; flex: 1; place-items: center; overflow: hidden; background: #0c1016; }
   video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
   .sphere { position: absolute; inset: 0; }
-  .message { flex: 1; display: grid; place-content: center; text-align: center; padding: 24px; color: #b0bbcc; overflow-wrap: anywhere; }
-  .stage .message { position: absolute; inset: 0; background: #11151b; }
-  .start-video { position: absolute; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #263957; border: 1px solid #415b91; border-radius: 6px; padding: 12px 16px; color: #e1ebff; }
-  .transport { border-top: 1px solid #303844; border-bottom: 0; }
-  .transport button { background: #263957; border: 1px solid #415b91; border-radius: 5px; padding: 6px 10px; white-space: nowrap; }
+  .message { flex: 1; display: grid; place-content: center; text-align: center; padding: 24px; color: var(--text-secondary, #b0bbcc); overflow-wrap: anywhere; }
+  .stage .message { position: absolute; inset: 0; background: var(--background, #11151b); }
+  .start-video { --focus: initial; position: absolute; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #263957; border: 1px solid #415b91; border-radius: 6px; padding: 12px 16px; color: #e1ebff; }
+  .transport { border-top: 1px solid var(--border, #303844); border-bottom: 0; }
+  .transport button { background: var(--selected, #263957); border: 1px solid var(--selected-border, #415b91); border-radius: 5px; padding: 6px 10px; white-space: nowrap; }
   .play { min-width: 37px; }
-  .transport input { flex: 1; min-width: 30px; accent-color: #a9c0ff; }
-  .clock { font-variant-numeric: tabular-nums; color: #c2cddd; font-size: 12px; }
-  .notice { margin: 0; padding: 0 12px 10px; color: #98a5b9; font-size: 11px; overflow-wrap: anywhere; }
+  .transport input { flex: 1; min-width: 30px; accent-color: var(--accent, #a9c0ff); }
+  .clock { font-variant-numeric: tabular-nums; color: var(--text-secondary, #c2cddd); font-size: 12px; }
+  .notice { margin: 0; padding: 0 12px 10px; color: var(--text-muted, #98a5b9); font-size: 11px; overflow-wrap: anywhere; }
 </style>

@@ -37,6 +37,7 @@ This build requires OpenCV 5.1. If Pacman reports an incompatible version, use t
 - Frame part of a photo in the 360° preview and save it as a normal 16:9, 1:1 or 9:16 JPEG that anyone can open.
 - Export single or multiple original Insta360 ONE INSP photos into full-resolution JPEG photo spheres, with background processing, cancellation, per-photo results and safe retries. Repeat an export to add only the new photos, and see in the library which files were exported. The native command-line tool uses the same processing engine.
 - Play supported INSV clips interactively in 360° or as the original dual-fisheye video, with seeking and audio. Export full-resolution spherical MP4s with capture timestamps and progress.
+- Use the colours of the current Omarchy theme, light or dark, and change with it while Orbit is running. Orbit keeps its own dark colours on other desktops and on top of photos.
 
 The [Python stitching prototype](artifacts/README.md) remains available for comparison and lens calibration research.
 

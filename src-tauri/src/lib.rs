@@ -9,6 +9,7 @@ mod library;
 mod originals;
 mod publish;
 pub mod stitching;
+mod theme;
 pub mod video;
 
 use std::path::PathBuf;
@@ -23,6 +24,11 @@ async fn launch_target() -> Result<Option<library::LaunchTarget>, String> {
         .await
         .map_err(|error| error.to_string())?
         .map(Some)
+}
+
+#[tauri::command]
+fn desktop_theme() -> Option<theme::Theme> {
+    theme::current()
 }
 
 #[tauri::command]
@@ -194,10 +200,13 @@ pub fn run() {
         .manage(video::server::VideoState::default())
         .setup(|app| {
             devices::watch(app.handle().clone());
+            #[cfg(target_os = "linux")]
+            theme::watch(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             launch_target,
+            desktop_theme,
             mounted_sources,
             mount_device,
             eject_device,

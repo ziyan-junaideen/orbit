@@ -255,42 +255,42 @@
 </dialog>
 
 <style>
-  dialog { width: min(580px, calc(100vw - 32px)); max-height: calc(100vh - 36px); padding: 0; color: #e0e5ef; background: #1b2029; border: 1px solid #415068; border-radius: 10px; box-shadow: 0 20px 70px #0009; }
+  dialog { width: min(580px, calc(100vw - 32px)); max-height: calc(100vh - 36px); padding: 0; color: var(--text, #e0e5ef); background: var(--panel, #1b2029); border: 1px solid var(--border-strong, #415068); border-radius: 10px; box-shadow: 0 20px 70px #0009; }
   dialog[open] { display: flex; flex-direction: column; }
   dialog::backdrop { background: #080b12b8; }
   header, footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px; }
-  header { border-bottom: 1px solid #303844; }
+  header { border-bottom: 1px solid var(--border, #303844); }
   h2 { font-size: 19px; font-weight: 650; margin: 0 0 5px; }
   h3 { font-size: 12px; font-weight: 600; margin: 0 0 8px; }
-  p { color: #98a5b9; margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+  p { color: var(--text-muted, #98a5b9); margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
   button { font-size: 12px; white-space: nowrap; }
-  .close { align-self: flex-start; background: none; border: 0; border-radius: 4px; font-size: 23px; color: #a0aabb; line-height: 1; padding: 2px 6px; }
+  .close { align-self: flex-start; background: none; border: 0; border-radius: 4px; font-size: 23px; color: var(--text-muted, #a0aabb); line-height: 1; padding: 2px 6px; }
   .secondary, .primary { padding: 9px 14px; border-radius: 5px; font-weight: 600; }
-  .secondary { background: #242e3d; border: 1px solid #415068; color: #d8dfe9; }
-  .secondary:hover:not(:disabled) { background: #303e51; }
-  .primary { background: #a9c0ff; color: #152344; border: 1px solid #a9c0ff; }
-  .primary:hover:not(:disabled) { background: #c2d1ff; }
+  .secondary { background: var(--control, #242e3d); border: 1px solid var(--border-strong, #415068); color: var(--text, #d8dfe9); }
+  .secondary:hover:not(:disabled) { background: var(--control-hover, #303e51); }
+  .primary { background: var(--accent, #a9c0ff); color: var(--on-accent, #152344); border: 1px solid var(--accent, #a9c0ff); }
+  .primary:hover:not(:disabled) { background: var(--accent-hover, #c2d1ff); }
   .destination { padding: 16px 20px; }
   .folder-picker { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-  .folder-path { flex: 1; min-width: 0; padding: 10px 11px; border-radius: 5px; border: 1px solid #35404f; background: #11151b; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+  .folder-path { flex: 1; min-width: 0; padding: 10px 11px; border-radius: 5px; border: 1px solid var(--border, #35404f); background: var(--background, #11151b); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
   .progress { padding: 0 20px 14px; }
   .progress-heading { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
-  .progress-heading span { color: #a0aabb; }
-  progress { display: block; width: 100%; height: 8px; accent-color: #a9c0ff; margin: 10px 0 6px; }
-  .files { min-height: 0; overflow-y: auto; margin: 0 20px; border: 1px solid #35404f; border-radius: 6px; }
-  .file-row { display: flex; align-items: flex-start; gap: 14px; padding: 11px 12px; background: #171c24; }
-  .file-row + .file-row { border-top: 1px solid #303844; }
+  .progress-heading span { color: var(--text-muted, #a0aabb); }
+  progress { display: block; width: 100%; height: 8px; accent-color: var(--accent, #a9c0ff); margin: 10px 0 6px; }
+  .files { min-height: 0; overflow-y: auto; margin: 0 20px; border: 1px solid var(--border, #35404f); border-radius: 6px; }
+  .file-row { display: flex; align-items: flex-start; gap: 14px; padding: 11px 12px; background: var(--surface, #171c24); }
+  .file-row + .file-row { border-top: 1px solid var(--border, #303844); }
   .file-details { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
   .file-details strong, .file-details small:not(.failure) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file-details strong { font-size: 13px; font-weight: 550; }
-  .file-details small { color: #98a5b9; font-size: 11px; }
-  .file-details .failure, .error { color: #ffb4a9; overflow-wrap: anywhere; }
-  .status { font-size: 11px; padding: 3px 6px; border-radius: 4px; background: #293443; color: #bdcce8; white-space: nowrap; }
-  .status.copied { color: #a5dfc7; background: #233c35; }
-  .status.failed { color: #ffb4a9; background: #462d30; }
-  .status.checking, .status.copying { color: #c9d8ff; background: #324a73; }
+  .file-details small { color: var(--text-muted, #98a5b9); font-size: 11px; }
+  .file-details .failure, .error { color: var(--error, #ffb4a9); overflow-wrap: anywhere; }
+  .status { font-size: 11px; padding: 3px 6px; border-radius: 4px; background: var(--control, #293443); color: var(--text-secondary, #bdcce8); white-space: nowrap; }
+  .status.copied { color: var(--success, #a5dfc7); background: var(--success-background, #233c35); }
+  .status.failed { color: var(--error, #ffb4a9); background: var(--error-background, #462d30); }
+  .status.checking, .status.copying { color: var(--link, #c9d8ff); background: var(--selected-strong, #324a73); }
   .note, .error { padding: 12px 20px 0; }
-  .note.done { color: #a5dfc7; }
+  .note.done { color: var(--success, #a5dfc7); }
   .open-folder { margin-right: auto; }
-  footer { justify-content: flex-end; margin-top: 16px; border-top: 1px solid #303844; }
+  footer { justify-content: flex-end; margin-top: 16px; border-top: 1px solid var(--border, #303844); }
 </style>

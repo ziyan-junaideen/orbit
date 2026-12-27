@@ -36,9 +36,9 @@
 <style>
   nav { display: flex; align-items: center; flex: 1; min-width: 0; font-size: 12px; }
   button, .current { min-width: 0; padding: 4px 5px; border-radius: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  button { flex: 0 1 auto; border: 0; background: transparent; color: #9db7ff; }
-  button:hover { background: #242e3d; }
+  button { flex: 0 1 auto; border: 0; background: transparent; color: var(--link, #9db7ff); }
+  button:hover { background: var(--control, #242e3d); }
   /* Keep the open folder readable and shorten its parents first. */
-  .current { flex: 0 0.2 auto; color: #e0e5ef; font-weight: 600; }
-  .divider { flex-shrink: 0; color: #66738a; }
+  .current { flex: 0 0.2 auto; color: var(--text, #e0e5ef); font-weight: 600; }
+  .divider { flex-shrink: 0; color: var(--text-muted, #66738a); }
 </style>

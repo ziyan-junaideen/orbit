@@ -115,17 +115,17 @@
 <style>
   .source-menu { position: relative; min-width: 0; }
   button { display: flex; align-items: center; gap: 9px; min-width: 0; text-align: left; border-radius: 5px; }
-  .trigger { max-width: min(320px, 45vw); padding: 8px 12px; border: 1px solid #415068; background: #242e3d; color: #d8dfe9; font-weight: 600; }
-  .trigger:hover, .trigger[aria-expanded="true"] { background: #303e51; }
+  .trigger { max-width: min(320px, 45vw); padding: 8px 12px; border: 1px solid var(--border-strong, #415068); background: var(--control, #242e3d); color: var(--text, #d8dfe9); font-weight: 600; }
+  .trigger:hover, .trigger[aria-expanded="true"] { background: var(--control-hover, #303e51); }
   .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .symbol { flex: 0 0 16px; text-align: center; color: #9db7ff; font-size: 15px; line-height: 1; }
-  .chevron { flex-shrink: 0; width: 7px; height: 7px; margin: -4px 1px 0 3px; border: solid #a0aabb; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-  .menu { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: 270px; max-height: 60vh; overflow-y: auto; padding: 6px; border: 1px solid #415068; border-radius: 8px; background: #1b2029; box-shadow: 0 12px 36px #0009; }
+  .symbol { flex: 0 0 16px; text-align: center; color: var(--link, #9db7ff); font-size: 15px; line-height: 1; }
+  .chevron { flex-shrink: 0; width: 7px; height: 7px; margin: -4px 1px 0 3px; border: solid var(--text-muted, #a0aabb); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  .menu { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: 270px; max-height: 60vh; overflow-y: auto; padding: 6px; border: 1px solid var(--border-strong, #415068); border-radius: 8px; background: var(--panel, #1b2029); box-shadow: 0 12px 36px #0009; }
   .menu button { width: 100%; padding: 9px 10px; border: 0; background: transparent; }
-  .menu button:hover:not(:disabled) { background: #242e3d; }
-  .menu button.active { background: #263957; }
-  small { color: #98a5b9; font-size: 11px; }
-  p { margin: 0; padding: 9px 10px; color: #98a5b9; font-size: 12px; overflow-wrap: anywhere; }
-  .error { color: #ffb4a9; }
-  .separator { height: 1px; margin: 6px 0; background: #303844; }
+  .menu button:hover:not(:disabled) { background: var(--control, #242e3d); }
+  .menu button.active { background: var(--selected, #263957); }
+  small { color: var(--text-muted, #98a5b9); font-size: 11px; }
+  p { margin: 0; padding: 9px 10px; color: var(--text-muted, #98a5b9); font-size: 12px; overflow-wrap: anywhere; }
+  .error { color: var(--error, #ffb4a9); }
+  .separator { height: 1px; margin: 6px 0; background: var(--border, #303844); }
 </style>

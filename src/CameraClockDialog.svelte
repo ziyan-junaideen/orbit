@@ -131,20 +131,20 @@
 </dialog>
 
 <style>
-  dialog { width: min(420px, calc(100vw - 32px)); padding: 0; color: #e0e5ef; background: #1b2029; border: 1px solid #415068; border-radius: 10px; box-shadow: 0 20px 70px #0009; }
+  dialog { width: min(420px, calc(100vw - 32px)); padding: 0; color: var(--text, #e0e5ef); background: var(--panel, #1b2029); border: 1px solid var(--border-strong, #415068); border-radius: 10px; box-shadow: 0 20px 70px #0009; }
   dialog::backdrop { background: #080b12b8; }
-  h2 { margin: 0; padding: 18px 20px; border-bottom: 1px solid #303844; font-size: 19px; font-weight: 650; }
+  h2 { margin: 0; padding: 18px 20px; border-bottom: 1px solid var(--border, #303844); font-size: 19px; font-weight: 650; }
   .body { display: flex; flex-direction: column; gap: 12px; min-height: 110px; padding: 16px 20px; }
-  p { margin: 0; color: #98a5b9; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-  strong { color: #e0e5ef; font-weight: 600; }
-  .success { color: #a5dfc7; }
-  .error { color: #ffb4a9; }
+  p { margin: 0; color: var(--text-muted, #98a5b9); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+  strong { color: var(--text, #e0e5ef); font-weight: 600; }
+  .success { color: var(--success, #a5dfc7); }
+  .error { color: var(--error, #ffb4a9); }
   label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; }
-  input, select { width: 100%; padding: 9px 11px; border: 1px solid #415068; border-radius: 5px; background: #11151b; color: #e0e5ef; font: inherit; font-size: 13px; font-weight: 400; }
-  footer { display: flex; justify-content: flex-end; gap: 12px; padding: 14px 20px; border-top: 1px solid #303844; }
+  input, select { width: 100%; padding: 9px 11px; border: 1px solid var(--border-strong, #415068); border-radius: 5px; background: var(--background, #11151b); color: var(--text, #e0e5ef); font: inherit; font-size: 13px; font-weight: 400; }
+  footer { display: flex; justify-content: flex-end; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--border, #303844); }
   button { padding: 9px 14px; border-radius: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-  .secondary { border: 1px solid #415068; background: #242e3d; color: #d8dfe9; }
-  .secondary:hover:not(:disabled) { background: #303e51; }
-  .primary { border: 1px solid #a9c0ff; background: #a9c0ff; color: #152344; }
-  .primary:hover:not(:disabled) { background: #c2d1ff; }
+  .secondary { border: 1px solid var(--border-strong, #415068); background: var(--control, #242e3d); color: var(--text, #d8dfe9); }
+  .secondary:hover:not(:disabled) { background: var(--control-hover, #303e51); }
+  .primary { border: 1px solid var(--accent, #a9c0ff); background: var(--accent, #a9c0ff); color: var(--on-accent, #152344); }
+  .primary:hover:not(:disabled) { background: var(--accent-hover, #c2d1ff); }
 </style>

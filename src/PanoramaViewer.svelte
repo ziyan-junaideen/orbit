@@ -660,17 +660,20 @@
   .stage { container-type: inline-size; position: relative; flex: 1; min-height: 0; overflow: hidden; }
   canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; outline: none; }
   canvas.dragging { cursor: grabbing; }
-  canvas:focus-visible { outline: 2px solid #a9c0ff; outline-offset: -2px; }
-  .message { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; color: #b0bbcc; background: #11151b; }
+  /* One of the two rings stands out on any photo. */
+  .stage:has(canvas:focus-visible)::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px #a9c0ff, inset 0 0 0 4px #080b12cc; pointer-events: none; }
+  .message { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; color: var(--text-secondary, #b0bbcc); background: var(--background, #11151b); }
   /* The outline and shade sit outside the frame, so everything inside it is saved. */
   .frame { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); outline: 1px solid #e6ebf4; box-shadow: 0 0 0 9999px #080b12a6; pointer-events: none; }
   .guide { position: absolute; background: #ffd479b3; box-shadow: 0 0 2px #000a; pointer-events: none; }
   .guide.horizon { left: 0; right: 0; height: 1px; }
   .guide.front { left: 50%; top: 0; bottom: 0; width: 1px; opacity: .45; }
-  .controls { display: flex; border: 1px solid #536075; border-radius: 7px; background: #141b26ed; overflow: hidden; white-space: nowrap; }
+  .controls { display: flex; border: 1px solid var(--border-strong, #536075); border-radius: 7px; background: var(--panel, #141b26ed); overflow: hidden; white-space: nowrap; }
   .overlay { position: absolute; bottom: 38px; left: 50%; transform: translateX(-50%); box-shadow: 0 2px 10px #0005; }
-  .controls button { border: 0; border-right: 1px solid #536075; min-width: 42px; height: 40px; background: transparent; font-size: 22px; color: #e0e5ef; }
-  .controls button:hover:not(:disabled) { background: #35445b; }
+  /* Keep Orbit's own dark colours on top of photos, whatever the theme. */
+  .overlay { --panel: initial; --control-hover: initial; --selected-strong: initial; --border-strong: initial; --text: initial; --focus: initial; }
+  .controls button { border: 0; border-right: 1px solid var(--border-strong, #536075); min-width: 42px; height: 40px; background: transparent; font-size: 22px; color: var(--text, #e0e5ef); }
+  .controls button:hover:not(:disabled) { background: var(--control-hover, #35445b); }
   .controls .reset { padding: 0 14px; font-size: 12px; font-weight: 600; }
   /* Fit every button beside the library in the smallest window. */
   @container (max-width: 540px) {
@@ -678,28 +681,28 @@
     .overlay .reset { padding: 0 5px; font-size: 11px; }
   }
   .controls button:last-child { border-right: 0; }
-  .controls button.active { background: #384c70; color: #e1ebff; }
-  .framing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-top: 1px solid #303844; background: #171c24; font-size: 12px; }
+  .controls button.active { background: var(--selected-strong, #384c70); color: var(--text, #e1ebff); }
+  .framing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-top: 1px solid var(--border, #303844); background: var(--surface, #171c24); font-size: 12px; }
   .framing .controls button { height: 34px; }
   .angles { display: flex; flex-wrap: wrap; gap: 6px 16px; flex: 1; }
-  .angle { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 190px; max-width: 320px; color: #b9c5d8; }
-  .angle input[type="range"] { flex: 1; min-width: 70px; accent-color: #a9c0ff; }
-  .angle input[type="number"] { width: 62px; padding: 6px; border: 1px solid #415068; border-radius: 5px; background: #11151b; color: #e0e5ef; font: inherit; font-variant-numeric: tabular-nums; }
+  .angle { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 190px; max-width: 320px; color: var(--text-secondary, #b9c5d8); }
+  .angle input[type="range"] { flex: 1; min-width: 70px; accent-color: var(--accent, #a9c0ff); }
+  .angle input[type="number"] { width: 62px; padding: 6px; border: 1px solid var(--border-strong, #415068); border-radius: 5px; background: var(--background, #11151b); color: var(--text, #e0e5ef); font: inherit; font-variant-numeric: tabular-nums; }
   .adjustments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex-basis: 100%; }
   .adjustments .angle { min-width: 0; max-width: none; }
   .angle .name { width: 74px; }
   .angle output { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
   .framing p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
-  .output { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 110px; color: #b9c5d8; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .folder { max-width: 100%; padding: 0; border: 0; background: transparent; color: #9db7ff; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+  .output { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 110px; color: var(--text-secondary, #b9c5d8); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .folder { max-width: 100%; padding: 0; border: 0; background: transparent; color: var(--link, #9db7ff); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
   .folder:hover:not(:disabled) { text-decoration: underline; }
   .actions { display: flex; gap: 8px; margin-left: auto; }
   .secondary, .primary { padding: 8px 14px; border-radius: 5px; font-weight: 600; white-space: nowrap; }
-  .secondary { background: #242e3d; border: 1px solid #415068; color: #d8dfe9; }
-  .secondary:hover:not(:disabled) { background: #303e51; }
-  .primary { background: #a9c0ff; border: 1px solid #a9c0ff; color: #152344; }
-  .primary:hover:not(:disabled) { background: #c2d1ff; }
-  .hint { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); color: #e6ebf4; text-shadow: 0 1px 3px #000; font-size: 11px; white-space: nowrap; pointer-events: none; }
-  .hint.failed { max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
-  .failed { color: #ffb4a9; }
+  .secondary { background: var(--control, #242e3d); border: 1px solid var(--border-strong, #415068); color: var(--text, #d8dfe9); }
+  .secondary:hover:not(:disabled) { background: var(--control-hover, #303e51); }
+  .primary { background: var(--accent, #a9c0ff); border: 1px solid var(--accent, #a9c0ff); color: var(--on-accent, #152344); }
+  .primary:hover:not(:disabled) { background: var(--accent-hover, #c2d1ff); }
+  .hint { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); padding: 3px 8px; border-radius: 4px; background: #080b12cc; color: #e6ebf4; font-size: 11px; white-space: nowrap; pointer-events: none; }
+  .hint.failed { color: #ffb4a9; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
+  .failed { color: var(--error, #ffb4a9); }
 </style>
