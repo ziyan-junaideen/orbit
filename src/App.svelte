@@ -14,8 +14,10 @@
   import ExportDialog from "./ExportDialog.svelte";
   import SourceMenu from "./SourceMenu.svelte";
   import StartScreen from "./StartScreen.svelte";
+  import { sameAdjustments, saveAdjustments, savedAdjustments, type Adjustments } from "./adjustments";
   import { saveCorrection, savedCorrections, type Correction } from "./correction";
   import { defaultCover, readCover, saveCover, savedCovers, type Cover } from "./cover";
+  import type { Edits } from "./edits";
   import { saveExport, savedExports, type ExportRecord } from "./exported";
   import { fileKey, sizeLabel } from "./file";
   import { withinMount, type Source } from "./sources";
@@ -31,9 +33,8 @@
   type Preview = { url: string; width: number; height: number; isPanorama: boolean };
   type ViewMode = "sphere" | "flat" | "original";
   // The 360° viewer corrects the levelled panorama itself. The flat preview
-  // shows one that was stitched with the correction and cover, like an export.
+  // shows one that was stitched with every edit, like an export.
   type PreviewKind = "original" | "panorama" | "edited";
-  type Edits = { correction: Correction | null; cover: Cover | null };
   type PreviewJob = { request: number; entry: Entry; kind: PreviewKind; edits: Edits | null };
   type MediaFilter = "all" | "insp" | "jpeg" | "insv";
   type SortMode = "name-asc" | "name-desc" | "date-desc" | "date-asc" | "size-desc" | "size-asc";
@@ -78,6 +79,7 @@
   let previewErrors = $state.raw<Partial<Record<PreviewKind, string>>>({});
   const corrections = new SvelteMap(savedCorrections());
   const covers = new SvelteMap(savedCovers());
+  const adjustments = new SvelteMap(savedAdjustments());
   let latestCover = $state(readLatestCover());
   let latestLogo = $state(readSetting("logo"));
   const exportRecords = new SvelteMap(savedExports());
@@ -113,13 +115,12 @@
     ? `${disconnected.name} was disconnected or unmounted. Reconnect it to browse its media.` : ""));
   const startNotice = $derived(ejecting ? `Ejecting ${ejecting.name}…`
     : ejected && !sources.some(source => source.mountPath === ejected?.mountPath) ? `${ejected.name} was ejected. You can unplug it now.` : "");
-  const correction = $derived(selected ? correctionFor(selected) : null);
-  const cover = $derived(selected ? coverFor(selected) : null);
   // A new object for every change, which marks older previews as stale.
-  const edits = $derived<Edits | null>(correction || cover ? { correction, cover } : null);
+  const edits = $derived(selected ? editsFor(selected) : null);
+  const edited = $derived(!!edits && Object.values(edits).some(Boolean));
   const selectedExport = $derived(selected ? exportOf(selected) : undefined);
   const previewKind = $derived<PreviewKind>(selected?.kind !== "insp" || viewMode === "original" ? "original"
-    : viewMode === "flat" && edits ? "edited" : "panorama");
+    : viewMode === "flat" && edited ? "edited" : "panorama");
   const preview = $derived(previews[previewKind]);
   const previewError = $derived(previewErrors[previewKind]);
   const loadingPreview = $derived(!!selected && selected.kind !== "insv" && !preview && !previewError);
@@ -141,6 +142,7 @@
   const convertibleEntries = $derived(folder?.entries.filter(entry => entry.kind === "insp" || entry.kind === "insv") ?? []);
   const shownConvertibleEntries = $derived(shownEntries.filter(entry => entry.kind === "insp" || entry.kind === "insv"));
   const checkedEntries = $derived(convertibleEntries.filter(entry => checkedPaths.has(entry.path)));
+  const otherCheckedPhotos = $derived(checkedEntries.filter(entry => entry.kind === "insp" && entry.path !== selected?.path));
   const checkedShownCount = $derived(shownConvertibleEntries.filter(entry => checkedPaths.has(entry.path)).length);
 
   // Layout preferences are optional. Orbit works without webview storage.
@@ -183,7 +185,7 @@
 
   function startExport(entries: Entry[]) {
     exportDeviceRemoved = false;
-    exportEntries = entries.map(entry => ({ ...entry, correction: correctionFor(entry), cover: coverFor(entry) }));
+    exportEntries = entries.map(entry => ({ ...entry, ...editsFor(entry) }));
   }
 
   // `entries` are the checked files. Without them, copy everything in the folder.
@@ -256,8 +258,10 @@
     hideExported = false;
   }
 
-  function correctionFor(entry: Entry) {
-    return entry.kind === "insp" ? corrections.get(fileKey(entry)) ?? null : null;
+  // Only INSP photos can be edited.
+  function editsFor(entry: Entry): Edits {
+    const key = entry.kind === "insp" ? fileKey(entry) : "";
+    return { correction: corrections.get(key) ?? null, cover: covers.get(key) ?? null, adjustments: adjustments.get(key) ?? null };
   }
 
   function setCorrection(entry: Entry, next: Correction | null) {
@@ -266,10 +270,6 @@
     else corrections.delete(key);
     saveCorrection(key, next);
     dropEditedPreview();
-  }
-
-  function coverFor(entry: Entry) {
-    return entry.kind === "insp" ? covers.get(fileKey(entry)) ?? null : null;
   }
 
   function setCover(entry: Entry, next: Cover | null) {
@@ -284,6 +284,16 @@
       }
     } else covers.delete(key);
     saveCover(key, next);
+    dropEditedPreview();
+  }
+
+  function setAdjustments(entries: Entry[], next: Adjustments | null) {
+    const keys = entries.map(fileKey);
+    for (const key of keys) {
+      if (next) adjustments.set(key, next);
+      else adjustments.delete(key);
+    }
+    saveAdjustments(keys, next);
     dropEditedPreview();
   }
 
@@ -317,12 +327,12 @@
   // Saving continues while browsing, so its result is shown above the library.
   async function saveView(entry: Entry, view: FlatView) {
     if (savingView) return;
-    const correction = correctionFor(entry), cover = coverFor(entry);
+    const edits = editsFor(entry);
     savingView = true;
     saveViewError = "";
     try {
       if (!exportDestination) await chooseExportDestination();
-      if (exportDestination) savedView = await invoke<SavedView>("save_view", { input: entry.path, destination: exportDestination, view, correction, cover });
+      if (exportDestination) savedView = await invoke<SavedView>("save_view", { input: entry.path, destination: exportDestination, view, edits });
     } catch (error) {
       savedView = null;
       saveViewError = `Could not save the view: ${error}`;
@@ -668,7 +678,7 @@
     processingPreview = true;
     // Keep only the latest pending selection while a native stitch is running.
     // Stale results cannot replace the photo currently selected by the user,
-    // or show a correction or cover that has changed since.
+    // or show edits that have changed since.
     const stale = (job: PreviewJob) => job.request !== previewRequest || (job.kind === "edited" && job.edits !== edits);
     while (pendingPreview) {
       const job: PreviewJob = pendingPreview;
@@ -678,7 +688,7 @@
         const { path } = job.entry;
         const result = job.kind === "original"
           ? await invoke<Preview>("photo_preview", { path })
-          : await invoke<Preview>("panorama_preview", { path, ...job.edits });
+          : await invoke<Preview>("panorama_preview", { path, edits: job.edits });
         if (stale(job)) continue;
         previews = { ...previews, [job.kind]: result };
         if (job.entry.kind === "jpeg" && result.isPanorama) viewMode = "sphere";
@@ -917,8 +927,10 @@
                   <div class="empty" role="status"><p>Loading 360° viewer…</p></div>
                 {:then { default: PanoramaViewer }}
                   <PanoramaViewer url={preview.url} name={selected.name} sourceWidth={selected.dimensions?.[0] ?? previews.original?.width} destination={exportDestination} saving={savingView} onSave={view => selected && saveView(selected, view)} onChooseDestination={chooseExportDestination}
-                    {correction} onCorrect={selected.kind === "insp" ? next => selected && setCorrection(selected, next) : undefined}
-                    {cover} {latestCover} {latestLogo} onCover={selected.kind === "insp" ? next => selected && setCover(selected, next) : undefined} onChooseLogo={size => selected && chooseLogo(selected, size)} />
+                    correction={edits?.correction} onCorrect={selected.kind === "insp" ? next => selected && setCorrection(selected, next) : undefined}
+                    cover={edits?.cover} {latestCover} {latestLogo} onCover={selected.kind === "insp" ? next => selected && setCover(selected, next) : undefined} onChooseLogo={size => selected && chooseLogo(selected, size)}
+                    adjustments={edits?.adjustments} onAdjust={selected.kind === "insp" ? next => selected && setAdjustments([selected], next) : undefined}
+                    otherSelected={otherCheckedPhotos.length} copied={otherCheckedPhotos.every(entry => sameAdjustments(editsFor(entry).adjustments, edits?.adjustments ?? null))} onCopyAdjustments={() => setAdjustments(otherCheckedPhotos, edits?.adjustments ?? null)} />
                 {:catch}
                   <div class="empty"><p class="error" role="alert">Could not load the 360° viewer.</p><button class="text-button" onclick={() => changeView("flat")}>View flat panorama</button></div>
                 {/await}

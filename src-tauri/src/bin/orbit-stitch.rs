@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use orbit_lib::stitching::{Correction, Cover, StitchOptions, export_insp};
+use orbit_lib::stitching::{Adjustments, Correction, Cover, StitchOptions, export_insp};
 
 #[derive(Parser)]
 #[command(about = "Stitch an Insta360 ONE INSP photo into a 360° JPEG", version)]
@@ -29,6 +29,18 @@ struct Args {
     /// Degrees to turn the scene clockwise at the front.
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     roll: f32,
+    /// Stops to brighten the photo, from -3 to 3.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    exposure: f32,
+    /// Change the contrast, from -100 to 100.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    contrast: f32,
+    /// Make colours cooler or warmer, from -100 to 100.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    temperature: f32,
+    /// Make colours greener or more magenta, from -100 to 100.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    tint: f32,
     /// Hide the bottom with a round blur of this many degrees, from 10 to 120.
     #[arg(long, value_name = "DEGREES")]
     cover: Option<f32>,
@@ -50,6 +62,12 @@ fn main() -> anyhow::Result<()> {
                 heading: args.heading,
                 tilt: args.tilt,
                 roll: args.roll,
+            },
+            adjustments: Adjustments {
+                exposure: args.exposure,
+                contrast: args.contrast,
+                temperature: args.temperature,
+                tint: args.tint,
             },
             cover: args.cover.map(|size| Cover {
                 size,

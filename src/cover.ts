@@ -26,7 +26,7 @@ export function savedCovers() {
 }
 
 export function saveCover(key: string, cover: Cover | null) {
-  savePhotoSetting(storageName, readCover, key, cover);
+  savePhotoSetting(storageName, readCover, [key], cover);
 }
 
 export function coverLabel({ size, logo }: Cover) {

@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::capture_time;
 use crate::stitching::{
-    Correction, Cover, StitchOptions, logo_preview, stitch_embedded_thumbnail, stitch_insp,
+    Edits, StitchOptions, logo_preview, stitch_embedded_thumbnail, stitch_insp,
 };
 use photo::JpegHeader;
 
@@ -437,11 +437,7 @@ pub fn cover_logo(path: PathBuf) -> Result<String, String> {
     Ok(format!("data:image/png;base64,{data}"))
 }
 
-pub fn panorama_preview(
-    path: PathBuf,
-    correction: Correction,
-    cover: Option<Cover>,
-) -> Result<Preview, String> {
+pub(crate) fn panorama_preview(path: PathBuf, edits: Edits) -> Result<Preview, String> {
     if media_kind(&path) != Some(MediaKind::Insp) {
         return Err("Select an INSP photo to stitch.".to_owned());
     }
@@ -449,9 +445,7 @@ pub fn panorama_preview(
         &path,
         StitchOptions {
             width: Some(PANORAMA_PREVIEW_WIDTH),
-            correction,
-            cover,
-            ..Default::default()
+            ..edits.into()
         },
     )
     .map_err(|error| format!("{error:#}"))?;
@@ -651,8 +645,7 @@ mod tests {
         let thumbnail = photo_thumbnail(PathBuf::from(&photo.path)).unwrap();
         assert!(thumbnail.url.starts_with("data:image/jpeg;base64,"));
         println!("Camera thumbnail generated in {:.2?}", start.elapsed());
-        let panorama =
-            panorama_preview(PathBuf::from(&photo.path), Correction::default(), None).unwrap();
+        let panorama = panorama_preview(PathBuf::from(&photo.path), Edits::default()).unwrap();
         assert!(panorama.is_panorama);
         assert_eq!((panorama.width, panorama.height), (3072, 1536));
         assert!(panorama.url.starts_with("data:image/jpeg;base64,"));

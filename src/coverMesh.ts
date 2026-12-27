@@ -26,8 +26,11 @@ export function readPanorama(image: CanvasImageSource): ImageData | null {
   return context.getImageData(0, 0, canvas.width, canvas.height);
 }
 
-/** Blurred colours of the bottom. `rotation` leads to the panorama's axes. */
-function blur({ data, width, height }: ImageData, radius: number, rotation: Quaternion) {
+/**
+ * Blurred colours of the adjusted bottom. `rotation` leads to the panorama's
+ * axes, and `curves` come from adjustments.ts.
+ */
+function blur({ data, width, height }: ImageData, radius: number, rotation: Quaternion, curves: Uint8Array) {
   const input = new Float32Array(inputSize * inputSize * 3);
   const direction = new Vector3();
   const position = (sample: number) => ((sample + 0.5) / samples - cells - reach) / cells * radius;
@@ -38,7 +41,7 @@ function blur({ data, width, height }: ImageData, radius: number, rotation: Quat
       const down = Math.floor((0.5 - Math.atan2(y, Math.hypot(x, z)) / Math.PI) * height);
       const source = (Math.min(down, height - 1) * width + Math.min(across, width - 1)) * 4;
       const cell = (Math.floor(row / samples) * inputSize + Math.floor(col / samples)) * 3;
-      for (let channel = 0; channel < 3; channel++) input[cell + channel] += data[source + channel] / samples ** 2;
+      for (let channel = 0; channel < 3; channel++) input[cell + channel] += curves[data[source + channel] * 4 + channel] / samples ** 2;
     }
   }
 
@@ -112,10 +115,10 @@ export class CoverMesh extends Mesh<SphereGeometry, ShaderMaterial> {
     this.visible = false;
   }
 
-  update(panorama: ImageData, size: number, rotation: Quaternion) {
+  update(panorama: ImageData, size: number, rotation: Quaternion, curves: Uint8Array) {
     const radius = Math.tan(MathUtils.degToRad(size / 2));
     this.material.uniforms.radius.value = radius;
-    this.#blur.image.data?.set(blur(panorama, radius, rotation));
+    this.#blur.image.data?.set(blur(panorama, radius, rotation, curves));
     this.#blur.needsUpdate = true;
   }
 

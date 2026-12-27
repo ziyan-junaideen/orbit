@@ -18,5 +18,5 @@ export function savedCorrections() {
 }
 
 export function saveCorrection(key: string, correction: Correction | null) {
-  savePhotoSetting(storageName, readCorrection, key, correction);
+  savePhotoSetting(storageName, readCorrection, [key], correction);
 }

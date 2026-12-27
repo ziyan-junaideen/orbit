@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Native stitching for the legacy Insta360 ONE dual-fisheye JPEG format.
 
+mod adjustments;
 mod calibration;
 mod cover;
 mod flat;
@@ -9,6 +10,7 @@ mod orientation;
 mod projection;
 mod seam;
 mod video;
+pub use adjustments::Adjustments;
 pub use cover::Cover;
 pub(crate) use cover::logo_preview;
 pub(crate) use flat::FlatView;
@@ -25,6 +27,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, ImageReader, RgbImage};
+use serde::Deserialize;
 
 use crate::publish::{Existing, check_available};
 use calibration::Calibration;
@@ -41,6 +44,8 @@ pub struct StitchOptions {
     pub level_horizon: bool,
     /// Manual front and horizon, applied on top of automatic levelling.
     pub correction: Correction,
+    /// Exposure, contrast and white balance. The logo of a cover keeps its colours.
+    pub adjustments: Adjustments,
     /// Hide the bottom of the corrected panorama.
     pub cover: Option<Cover>,
 }
@@ -52,7 +57,27 @@ impl Default for StitchOptions {
             optical_flow: true,
             level_horizon: true,
             correction: Correction::default(),
+            adjustments: Adjustments::default(),
             cover: None,
+        }
+    }
+}
+
+/// What the user changed about a photo. Matches `Edits` in the frontend.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(crate) struct Edits {
+    pub correction: Option<Correction>,
+    pub cover: Option<Cover>,
+    pub adjustments: Option<Adjustments>,
+}
+
+impl From<Edits> for StitchOptions {
+    fn from(edits: Edits) -> Self {
+        Self {
+            correction: edits.correction.unwrap_or_default(),
+            adjustments: edits.adjustments.unwrap_or_default(),
+            cover: edits.cover,
+            ..Default::default()
         }
     }
 }
@@ -92,6 +117,7 @@ pub(crate) fn stitch_bytes_cancellable(
         "Panorama width must be even and between 2 and 16384"
     );
     options.correction.validate()?;
+    options.adjustments.validate()?;
     let cover = options
         .cover
         .map(|cover| anyhow::Ok((cover.load_logo(width)?, cover)))
@@ -124,6 +150,7 @@ pub(crate) fn stitch_bytes_cancellable(
         cancelled,
     )
     .context("Could not stitch the dual-fisheye image")?;
+    options.adjustments.apply(&mut panorama);
     if let Some((logo, cover)) = cover {
         cover.apply(&mut panorama, logo.as_ref());
     }

@@ -138,11 +138,10 @@ async fn photo_thumbnail(path: String) -> Result<library::Thumbnail, String> {
 #[tauri::command]
 async fn panorama_preview(
     path: String,
-    correction: Option<stitching::Correction>,
-    cover: Option<stitching::Cover>,
+    edits: Option<stitching::Edits>,
 ) -> Result<library::Preview, String> {
-    let correction = correction.unwrap_or_default();
-    spawn_blocking(move || library::panorama_preview(PathBuf::from(path), correction, cover))
+    let edits = edits.unwrap_or_default();
+    spawn_blocking(move || library::panorama_preview(PathBuf::from(path), edits))
         .await
         .map_err(|error| error.to_string())?
 }

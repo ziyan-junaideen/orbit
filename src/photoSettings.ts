@@ -13,11 +13,13 @@ export function savedPhotoSettings<T>(storageName: string, read: (value: unknown
   return settings;
 }
 
-export function savePhotoSetting<T>(storageName: string, read: (value: unknown) => T | null, key: string, setting: T | null) {
+export function savePhotoSetting<T>(storageName: string, read: (value: unknown) => T | null, keys: string[], setting: T | null) {
   // Read again, as another Orbit window may have saved other photos.
   const saved = savedPhotoSettings(storageName, read);
-  if (setting) saved.set(key, setting);
-  else saved.delete(key);
+  for (const key of keys) {
+    if (setting) saved.set(key, setting);
+    else saved.delete(key);
+  }
   try {
     localStorage.setItem(storageName, JSON.stringify(Object.fromEntries(saved)));
   } catch { /* Keep it for this session. */ }

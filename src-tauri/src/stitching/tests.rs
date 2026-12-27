@@ -393,6 +393,67 @@ fn exports_photo_sphere_with_capture_time_and_protects_files() {
 }
 
 #[test]
+fn adjustments_keep_the_metadata_and_match_at_the_edges() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("photo.insp");
+    // Smooth all around, so that any step at the edges is a fault.
+    fs::write(&input, fixture_with_image(direction_fisheyes(), None)).unwrap();
+    let export = |name: &str, adjustments| {
+        let output = directory.path().join(name);
+        let options = StitchOptions {
+            width: Some(1024),
+            optical_flow: false,
+            adjustments,
+            ..Default::default()
+        };
+        export_insp(&input, &output, options).unwrap();
+        fs::read(output).unwrap()
+    };
+    let plain = export("plain.jpg", Adjustments::default());
+    let adjustments = Adjustments {
+        exposure: 1.0,
+        contrast: 60.0,
+        temperature: -80.0,
+        tint: 40.0,
+    };
+    let adjusted = export("adjusted.jpg", adjustments);
+    // Everything before the compressed pixels, with the EXIF and XMP.
+    let header = |bytes: &[u8]| {
+        let start = bytes
+            .windows(2)
+            .position(|marker| marker == [0xff, 0xdb])
+            .unwrap();
+        bytes[..start].to_vec()
+    };
+    let has = |text: &[u8]| {
+        header(&adjusted)
+            .windows(text.len())
+            .any(|bytes| bytes == text)
+    };
+    assert!(has(b"GPano:ProjectionType") && has(b"2018:01:04 09:11:57"));
+    assert_eq!(header(&adjusted), header(&plain));
+
+    let image = image::load_from_memory(&adjusted).unwrap().into_rgb8();
+    assert_ne!(image, image::load_from_memory(&plain).unwrap().into_rgb8());
+    // Compare the step across the edges with the steps next to it.
+    let step = |a: u32, b: u32| {
+        let difference = |row| {
+            let (a, b) = (image.get_pixel(a, row).0, image.get_pixel(b, row).0);
+            (0..3)
+                .map(|channel| u32::from(a[channel].abs_diff(b[channel])))
+                .sum::<u32>()
+        };
+        (0..512).map(difference).sum::<u32>() as f32 / 512.0
+    };
+    let beside = step(1022, 1023).max(step(0, 1)).max(1.0);
+    assert!(
+        step(1023, 0) < 3.0 * beside,
+        "{} beside {beside}",
+        step(1023, 0)
+    );
+}
+
+#[test]
 fn reads_the_mounting_error_of_the_right_lens() {
     let read = |angles: &str| {
         let record = format!("n2_1479_1527_1516_0_0_0_1482_4544_1529_{angles}_6080_3040_1\0");

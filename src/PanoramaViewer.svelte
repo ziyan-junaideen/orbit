@@ -3,18 +3,20 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import {
-    Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, SphereGeometry,
+    Mesh, PerspectiveCamera, Scene, SphereGeometry,
     CanvasTexture, Matrix3, Quaternion, RepeatWrapping, SRGBColorSpace, ShaderMaterial, TextureLoader, Vector2, Vector3, Vector4, WebGLRenderer,
   } from "three";
 
+  import { adjustmentLimits, curves, unadjusted, type Adjustments } from "./adjustments";
   import type { Correction } from "./correction";
   import { defaultCover, maxCoverSize, minCoverSize, type Cover } from "./cover";
   import { CoverMesh, readPanorama } from "./coverMesh";
+  import { PhotoMaterial } from "./photoMaterial";
   import { rotation, turnFront } from "./rotation";
   import type { VideoGeometry } from "./video";
   import { aspects, outputSize, type Aspect, type FlatView } from "./view";
 
-  let { url = "", name, video, geometry: videoGeometry, sourceWidth, destination = "", saving = false, correction = null, cover = null, latestCover = defaultCover, latestLogo = null, onSave, onChooseDestination, onCorrect, onCover, onChooseLogo }: {
+  let { url = "", name, video, geometry: videoGeometry, sourceWidth, destination = "", saving = false, correction = null, cover = null, latestCover = defaultCover, latestLogo = null, adjustments = null, otherSelected = 0, copied = false, onSave, onChooseDestination, onCorrect, onCover, onChooseLogo, onAdjust, onCopyAdjustments }: {
     url?: string;
     name: string;
     video?: HTMLVideoElement;
@@ -39,6 +41,14 @@
     onCover?: (cover: Cover | null) => void;
     /** Asks for an image and uses it as the logo of a cover with this size. */
     onChooseLogo?: (size: number) => void;
+    /** Applied to the panorama, but not to the logo on a cover. */
+    adjustments?: Adjustments | null;
+    /** Offers to change the exposure, contrast and white balance. */
+    onAdjust?: (adjustments: Adjustments | null) => void;
+    /** Other photos selected in the library, and whether all have these adjustments. */
+    otherSelected?: number;
+    copied?: boolean;
+    onCopyAdjustments?: () => void;
   } = $props();
 
   const defaultFov = 70;
@@ -74,12 +84,16 @@
   let panorama = $state.raw<ImageData | null>(null);
   const coverSize = $derived(cover?.size ?? latestCover.size);
   const coverStyle = $derived(!cover ? "none" : cover.logo ? "logo" : "blur");
+  let adjusting = $state(false);
+  const levels = $derived(adjustments ?? unadjusted);
+  const levelCurves = $derived(curves(levels));
   const pointers = new Map<number, { x: number; y: number }>();
   let dragging = $state(false);
   let loading = $state(true);
   let error = $state("");
   let redraw = () => {};
   let coverMesh = $state.raw<CoverMesh | null>(null);
+  let photoMaterial = $state.raw<PhotoMaterial | null>(null);
 
   function look(dx: number, dy: number) {
     yaw = (yaw + dx) % 360;
@@ -110,6 +124,11 @@
     canvas.focus({ preventScroll: true });
   }
 
+  function toggleAdjusting(next: boolean) {
+    adjusting = next;
+    canvas.focus({ preventScroll: true });
+  }
+
   function toggleCovering(next: boolean) {
     if (next) {
       covering = { yaw, pitch };
@@ -125,6 +144,21 @@
   function useLogo() {
     if (latestLogo) onCover?.({ size: coverSize, logo: latestLogo });
     else onChooseLogo?.(coverSize);
+  }
+
+  function adjust(name: keyof Adjustments, value: number) {
+    const next = { ...levels, [name]: value };
+    onAdjust?.(Object.values(next).some(Boolean) ? next : null);
+  }
+
+  function enterAdjustment(input: HTMLInputElement, name: keyof Adjustments) {
+    const limit = adjustmentLimits[name];
+    // Match the precision of the sliders. Adding zero avoids a negative zero.
+    const precision = name === "exposure" ? 10 : 1;
+    if (Number.isFinite(input.valueAsNumber)) {
+      adjust(name, Math.round(Math.max(-limit, Math.min(limit, input.valueAsNumber)) * precision) / precision + 0);
+    }
+    input.value = String(levels[name]);
   }
 
   function correct(next: Correction) {
@@ -154,6 +188,7 @@
     if (event.key !== "Escape") return;
     event.preventDefault();
     if (covering) toggleCovering(false);
+    else if (adjusting) toggleAdjusting(false);
     else toggleCorrecting(false);
   }
 
@@ -219,6 +254,7 @@
         if (aspect) toggleFrame(null);
         else if (correcting) toggleCorrecting(false);
         else if (covering) toggleCovering(false);
+        else if (adjusting) toggleAdjusting(false);
         else return;
         break;
       default: return;
@@ -295,6 +331,11 @@
     redraw();
   });
 
+  $effect(() => {
+    photoMaterial?.setCurves(levelCurves);
+    redraw();
+  });
+
   // Decode and scale the logo natively, like for an export.
   const logo = $derived(cover?.logo ?? null);
   $effect(() => {
@@ -323,7 +364,7 @@
   $effect(() => {
     if (!coverMesh) return;
     coverMesh.visible = !!cover && !!panorama;
-    if (cover && panorama) coverMesh.update(panorama, cover.size, rotation(current));
+    if (cover && panorama) coverMesh.update(panorama, cover.size, rotation(current), levelCurves);
     redraw();
   });
 
@@ -355,7 +396,8 @@
     let lastVideoTime = -1;
     const material = videoTexture && videoGeometry
       ? videoMaterial(videoTexture, videoGeometry)
-      : new MeshBasicMaterial();
+      : new PhotoMaterial();
+    if (material instanceof PhotoMaterial) photoMaterial = material;
     const sphere = new Mesh(geometry, material);
     const panoramaCentre = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -Math.PI / 2);
     scene.add(sphere);
@@ -411,7 +453,7 @@
     }
 
     const texture = videoTexture ?? new TextureLoader().load(url, loaded => {
-      if (disposed || !(material instanceof MeshBasicMaterial)) return;
+      if (disposed || !(material instanceof PhotoMaterial)) return;
       loaded.colorSpace = SRGBColorSpace;
       loaded.wrapS = RepeatWrapping;
       // The panorama is stretched sideways near the poles. Without this, they
@@ -471,6 +513,7 @@
       canvas.removeEventListener("webglcontextrestored", contextRestored);
       if (video) for (const event of videoEvents) video.removeEventListener(event, videoFrame);
       coverMesh = null;
+      photoMaterial = null;
       bottom?.dispose();
       texture.dispose();
       material.dispose();
@@ -490,6 +533,18 @@
     <input type="number" min={-limit} max={limit} step="0.1" value={current[axis]} aria-label={`${label} in degrees`}
       onchange={event => enterAngle(event.currentTarget, axis, limit)} onkeydown={closeOnEscape} />
     <span aria-hidden="true">°</span>
+  </label>
+{/snippet}
+
+{#snippet adjustment(label: string, name: keyof Adjustments, title: string)}
+  {const limit = $derived(adjustmentLimits[name])}
+  {const step = $derived(name === "exposure" ? 0.1 : 1)}
+  <label class="angle" {title}>
+    <span class="name">{label}</span>
+    <input type="range" min={-limit} max={limit} {step} value={levels[name]} aria-label={`${label} slider`}
+      oninput={event => adjust(name, event.currentTarget.valueAsNumber)} onkeydown={closeOnEscape} />
+    <input type="number" min={-limit} max={limit} {step} value={levels[name]} aria-label={label}
+      onchange={event => enterAdjustment(event.currentTarget, name)} onkeydown={closeOnEscape} />
   </label>
 {/snippet}
 
@@ -520,11 +575,12 @@
     {:else if correcting}
       <div class="guide horizon" style:top={`${horizonTop}px`}></div>
       <div class="guide front"></div>
-    {:else if !covering}
+    {:else if !covering && !adjusting}
       <div class="controls overlay" role="group" aria-label="360-degree view controls">
         {@render zoomControls()}
         {#if onCorrect}<button class={["reset", { active: !!correction }]} onclick={() => toggleCorrecting(true)} title={correction ? "This photo has its own front or horizon" : "Set the front of this photo and correct its horizon"}>Front & horizon…</button>{/if}
         {#if onCover}<button class={["reset", { active: !!cover }]} onclick={() => toggleCovering(true)} title={cover ? "The bottom of this photo is hidden" : "Hide the tripod or hand at the bottom of this photo"}>Hide bottom…</button>{/if}
+        {#if onAdjust}<button class={["reset", { active: !!adjustments }]} onclick={() => toggleAdjusting(true)} title={adjustments ? "The exposure or colours of this photo are adjusted" : "Change the exposure, contrast and white balance of this photo"}>Adjust…</button>{/if}
         {#if onSave}<button class="reset" onclick={() => toggleFrame("16:9")} title="Frame this view and save it as a flat photo">Save view…</button>{/if}
       </div>
       {#if coverError}<div class="hint failed" role="alert" title={coverError}>{coverError}</div>
@@ -581,6 +637,21 @@
       <div class="actions"><button class="primary" onclick={() => toggleCovering(false)}>Done</button></div>
       {#if coverError}<p class="failed" role="alert">{coverError}</p>{/if}
     </div>
+  {:else if adjusting && !loading && !error}
+    <div class="framing" role="group" aria-label="Adjustments">
+      <div class="angles adjustments">
+        {@render adjustment("Exposure", "exposure", "Darken or brighten the photo, in stops")}
+        {@render adjustment("Contrast", "contrast", "Bring light and dark tones closer together or further apart")}
+        {@render adjustment("Temperature", "temperature", "Make the colours cooler or warmer")}
+        {@render adjustment("Tint", "tint", "Make the colours greener or more magenta")}
+      </div>
+      <div class="controls" role="group" aria-label="360-degree view controls">{@render zoomControls()}</div>
+      <div class="actions">
+        {#if onCopyAdjustments}<button class="secondary" disabled={!otherSelected || copied} title={otherSelected ? "Replace the adjustments of the other photos selected in the library with these" : "Select other photos in the library to give them these adjustments"} onclick={onCopyAdjustments}>{!otherSelected ? "Copy to selected" : `${copied && adjustments ? "Copied" : "Copy"} to ${otherSelected} selected`}</button>{/if}
+        <button class="secondary" disabled={!adjustments} title="Return to the original exposure and colours" onclick={() => onAdjust?.(null)}>Reset adjustments</button>
+        <button class="primary" onclick={() => toggleAdjusting(false)}>Done</button>
+      </div>
+    </div>
   {/if}
 </div>
 
@@ -603,8 +674,8 @@
   .controls .reset { padding: 0 14px; font-size: 12px; font-weight: 600; }
   /* Fit every button beside the library in the smallest window. */
   @container (max-width: 540px) {
-    .overlay button { min-width: 36px; }
-    .overlay .reset { padding: 0 7px; }
+    .overlay button { min-width: 32px; }
+    .overlay .reset { padding: 0 5px; font-size: 11px; }
   }
   .controls button:last-child { border-right: 0; }
   .controls button.active { background: #384c70; color: #e1ebff; }
@@ -614,6 +685,9 @@
   .angle { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 190px; max-width: 320px; color: #b9c5d8; }
   .angle input[type="range"] { flex: 1; min-width: 70px; accent-color: #a9c0ff; }
   .angle input[type="number"] { width: 62px; padding: 6px; border: 1px solid #415068; border-radius: 5px; background: #11151b; color: #e0e5ef; font: inherit; font-variant-numeric: tabular-nums; }
+  .adjustments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex-basis: 100%; }
+  .adjustments .angle { min-width: 0; max-width: none; }
+  .angle .name { width: 74px; }
   .angle output { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
   .framing p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
   .output { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 110px; color: #b9c5d8; font-variant-numeric: tabular-nums; white-space: nowrap; }

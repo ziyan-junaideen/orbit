@@ -4,10 +4,10 @@
   import { Channel, invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
 
-  import type { Correction } from "./correction";
   import { coverLabel, type Cover } from "./cover";
+  import type { Edits } from "./edits";
 
-  type Media = { name: string; path: string; kind: string; size: number; correction: Correction | null; cover: Cover | null };
+  type Media = { name: string; path: string; kind: string; size: number } & Edits;
   type ExportResult =
     | { status: "exported"; output: string; width: number; height: number }
     | { status: "skipped"; output: string }
@@ -122,7 +122,7 @@
     const isDone = (item: Item) => item.result.status === "exported" || item.result.status === "skipped";
     const pending = items.filter(item => !isDone(item));
     // Send every file, as the names of the others depend on finished ones.
-    const inputs = items.map(item => ({ path: item.path, correction: item.correction, cover: coverFor(item), done: isDone(item) }));
+    const inputs = items.map(item => ({ path: item.path, correction: item.correction, cover: coverFor(item), adjustments: item.adjustments, done: isDone(item) }));
     for (const item of pending) { item.result = { status: "pending" }; item.fraction = 0; }
     const request = ++run;
     running = true;
