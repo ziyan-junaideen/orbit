@@ -32,6 +32,7 @@ This build requires OpenCV 5.1. If Pacman reports an incompatible version, use t
 - Decode INSP and JPEG photos on a background Rust thread and show their original image and dimensions.
 - Automatically stitch an INSP into a 3072 × 1536 interactive panorama. View complete JPEG photo spheres directly using their GPano metadata.
 - Choose the front of an INSP panorama and correct its tilt and roll. Previews and exports use the same correction.
+- Hide the tripod, selfie stick or hand at the bottom of a photo with a round blur or your own logo.
 - Frame part of a photo in the 360° preview and save it as a normal 16:9, 1:1 or 9:16 JPEG that anyone can open.
 - Export single or multiple original Insta360 ONE INSP photos into full-resolution JPEG photo spheres, with background processing, cancellation, per-photo results and safe retries. Repeat an export to add only the new photos, and see in the library which files were exported. The native command-line tool uses the same processing engine.
 - Play supported INSV clips interactively in 360° or as the original dual-fisheye video, with seeking and audio. Export full-resolution spherical MP4s with capture timestamps and progress.
@@ -118,6 +119,19 @@ The 360° and flat previews, saved views and exports all use the correction. Exp
 
 Orbit remembers corrections on this computer by filename and size, so they also apply to copies of a photo in other folders. Originals are never changed. Videos and JPEG photo spheres can't be corrected.
 
+## Hiding the tripod or hand
+
+Select **Hide bottom…** in the 360° preview of an INSP photo to look straight down and cover what is there:
+
+- **Blur** covers the bottom with a round blur that has a soft edge.
+- **Logo** adds a PNG or JPEG image on top of the blur, up to 4096 pixels wide and high. It is shown whole, with its top towards the front. A round logo with transparent corners fills the circle.
+- **Size** sets how much is hidden, from 20° to 120°. The default of 60° hides a hand that holds the camera.
+- **None** shows the bottom again. This is the default.
+
+The cover stays at the bottom when you correct the front or horizon. The 360° and flat previews, saved views and exports all include it. Orbit remembers covers like corrections, by filename and size, and never changes originals. It remembers where a logo is, so keep the image there. Exporting a photo fails if its logo is missing.
+
+To hide the bottom of every photo in an export, choose **All photos** under **Hide the bottom** in the export dialog. Photos without a cover of their own get the one you used last. Videos and JPEG photo spheres can't be covered.
+
 ## Saving a flat photo
 
 Select **Save view…** in the 360° preview of an INSP photo or JPEG photo sphere. Choose **16:9**, **1:1** or **9:16**, then look around and zoom until the frame shows the photo you want. **Save photo** saves what is inside the frame, and asks for a folder the first time. Press Escape or select **Close** to leave the frame.
@@ -128,9 +142,9 @@ Orbit renders the photo from the full-resolution original, not from the preview.
 
 Preview an INSP and select **Export this photo**, or use the checkboxes in the library to select multiple INSP files and choose **Export _N_ selected** in the bar below the library. **Export this photo** always exports the previewed photo, regardless of the checkboxes. The selection checkbox selects every exportable INSP or INSV in the current unfiltered folder. Then pick a destination folder using the native folder dialog.
 
-Orbit exports each selected photo at its original resolution and automatically levels its horizon, with any [front and horizon correction](#setting-the-front-and-horizon) you made. The output uses the original filename with a `.jpg` extension, retaining capture EXIF and Photo Sphere XMP for interactive viewers such as Google Photos.
+Orbit exports each selected photo at its original resolution and automatically levels its horizon, with any [front and horizon correction](#setting-the-front-and-horizon) and [bottom cover](#hiding-the-tripod-or-hand) you set. The output uses the original filename with a `.jpg` extension, retaining capture EXIF and Photo Sphere XMP for interactive viewers such as Google Photos.
 
-Choose what happens **If a file already exists** in the destination folder. **Skip** leaves out photos that were exported there before, without stitching them again, so you can select a whole folder after taking new photos. **Keep both** adds a number to the new name, such as `photo-2.jpg`. Use it to export a photo again after changing its front or horizon. Existing files are compared by name and never replaced.
+Choose what happens **If a file already exists** in the destination folder. **Skip** leaves out photos that were exported there before, without stitching them again, so you can select a whole folder after taking new photos. **Keep both** adds a number to the new name, such as `photo-2.jpg`. Use it to export a photo again after changing its front, horizon or bottom cover. Existing files are compared by name and never replaced.
 
 Orbit stitches up to four photos at once, depending on the number of processor cores. Videos in the same selection follow one at a time. The export dialog shows progress and individual results. **Cancel export** stops processing at the next available cancellation checkpoint. Completed JPEGs remain available, and cancelled or failed photos can be retried from the dialog. Skipped photos are counted separately and are not retried. Once a file is exported, **Open folder** shows it in your file manager.
 
@@ -159,7 +173,7 @@ cargo run --release --manifest-path src-tauri/Cargo.toml --bin orbit-stitch -- p
 
 The engine reads the camera's lens calibration, including the angle between the lenses, and remaps both fisheye views onto a 2:1 equirectangular panorama. It aligns their overlap with bidirectional DIS optical flow, evens out colour differences and blends the seam. [Lens model and seam](docs/stitching.md) explains the measurements behind it. It automatically levels each panorama using the accelerometer sample in the original ONE's EXIF MakerNote. It produces a full-resolution JPEG with Photo Sphere XMP metadata and capture EXIF, and protects existing files.
 
-Use `--width 1600` for a smaller panorama, `--no-flow` to compare projections without optical flow and colour matching, or `--no-level` to preserve the camera's captured tilt. Add `--heading`, `--tilt` and `--roll` in degrees to change the front and horizon. The command does not use corrections made in the app. The lens model was measured on an Insta360 ONE X. Objects almost touching the camera can still show a seam. Photos without a valid accelerometer reading retain their captured orientation, and camera motion at the moment of capture can reduce leveling accuracy.
+Use `--width 1600` for a smaller panorama, `--no-flow` to compare projections without optical flow and colour matching, or `--no-level` to preserve the camera's captured tilt. Add `--heading`, `--tilt` and `--roll` in degrees to change the front and horizon. `--cover 60` hides the bottom 60°, and `--logo logo.png` adds an image to that. The command does not use corrections or covers made in the app. The lens model was measured on an Insta360 ONE X. Objects almost touching the camera can still show a seam. Photos without a valid accelerometer reading retain their captured orientation, and camera motion at the moment of capture can reduce leveling accuracy.
 
 ## Development
 

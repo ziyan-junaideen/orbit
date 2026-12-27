@@ -93,7 +93,7 @@ fn levels_a_tilted_synthetic_horizon_around_the_entire_sphere() {
         optical_flow: false,
         ..Default::default()
     };
-    let levelled = stitch_bytes(&source, options).unwrap();
+    let levelled = stitch_bytes(&source, options.clone()).unwrap();
     let tilted = stitch_bytes(
         &source,
         StitchOptions {
@@ -355,7 +355,10 @@ fn exports_photo_sphere_with_capture_time_and_protects_files() {
         width: Some(256),
         ..Default::default()
     };
-    assert_eq!(export_insp(&input, &output, options).unwrap(), (256, 128));
+    assert_eq!(
+        export_insp(&input, &output, options.clone()).unwrap(),
+        (256, 128)
+    );
     let bytes = fs::read(&output).unwrap();
     assert_eq!(image::open(&output).unwrap().dimensions(), (256, 128));
     let exif = exif::Reader::new()

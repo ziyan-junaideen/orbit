@@ -139,9 +139,17 @@ async fn photo_thumbnail(path: String) -> Result<library::Thumbnail, String> {
 async fn panorama_preview(
     path: String,
     correction: Option<stitching::Correction>,
+    cover: Option<stitching::Cover>,
 ) -> Result<library::Preview, String> {
     let correction = correction.unwrap_or_default();
-    spawn_blocking(move || library::panorama_preview(PathBuf::from(path), correction))
+    spawn_blocking(move || library::panorama_preview(PathBuf::from(path), correction, cover))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn cover_logo(path: PathBuf) -> Result<String, String> {
+    spawn_blocking(move || library::cover_logo(path))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -201,6 +209,7 @@ pub fn run() {
             photo_metadata,
             photo_thumbnail,
             panorama_preview,
+            cover_logo,
             video_metadata,
             video_thumbnail,
             open_video,

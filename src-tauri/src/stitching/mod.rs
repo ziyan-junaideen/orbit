@@ -2,12 +2,15 @@
 //! Native stitching for the legacy Insta360 ONE dual-fisheye JPEG format.
 
 mod calibration;
+mod cover;
 mod flat;
 mod metadata;
 mod orientation;
 mod projection;
 mod seam;
 mod video;
+pub use cover::Cover;
+pub(crate) use cover::logo_preview;
 pub(crate) use flat::FlatView;
 pub(crate) use metadata::write_view;
 pub use orientation::Correction;
@@ -28,7 +31,7 @@ use calibration::Calibration;
 use orientation::HorizonFrame;
 
 /// Options shared by interactive previews and full-resolution exports.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct StitchOptions {
     /// Panorama width in pixels. Defaults to the width of the camera JPEG.
     pub width: Option<u32>,
@@ -38,6 +41,8 @@ pub struct StitchOptions {
     pub level_horizon: bool,
     /// Manual front and horizon, applied on top of automatic levelling.
     pub correction: Correction,
+    /// Hide the bottom of the corrected panorama.
+    pub cover: Option<Cover>,
 }
 
 impl Default for StitchOptions {
@@ -47,6 +52,7 @@ impl Default for StitchOptions {
             optical_flow: true,
             level_horizon: true,
             correction: Correction::default(),
+            cover: None,
         }
     }
 }
@@ -86,6 +92,10 @@ pub(crate) fn stitch_bytes_cancellable(
         "Panorama width must be even and between 2 and 16384"
     );
     options.correction.validate()?;
+    let cover = options
+        .cover
+        .map(|cover| anyhow::Ok((cover.load_logo(width)?, cover)))
+        .transpose()?;
     let reader = ImageReader::with_format(Cursor::new(source), ImageFormat::Jpeg);
     // Check the JPEG header before allocating its decoded pixel buffer.
     let dimensions = ImageReader::with_format(Cursor::new(source), ImageFormat::Jpeg)
@@ -105,7 +115,7 @@ pub(crate) fn stitch_bytes_cancellable(
         HorizonFrame::default()
     }
     .corrected(options.correction);
-    projection::render(
+    let mut panorama = projection::render(
         &image,
         calibration,
         width,
@@ -113,7 +123,11 @@ pub(crate) fn stitch_bytes_cancellable(
         horizon,
         cancelled,
     )
-    .context("Could not stitch the dual-fisheye image")
+    .context("Could not stitch the dual-fisheye image")?;
+    if let Some((logo, cover)) = cover {
+        cover.apply(&mut panorama, logo.as_ref());
+    }
+    Ok(panorama)
 }
 
 /// Render a 2:1 panorama in memory for use by a preview or an export.

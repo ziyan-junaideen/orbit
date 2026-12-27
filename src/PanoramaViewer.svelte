@@ -1,17 +1,20 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
   import { onMount } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
   import {
     Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, SphereGeometry,
     CanvasTexture, Matrix3, Quaternion, RepeatWrapping, SRGBColorSpace, ShaderMaterial, TextureLoader, Vector2, Vector3, Vector4, WebGLRenderer,
   } from "three";
 
   import type { Correction } from "./correction";
+  import { defaultCover, maxCoverSize, minCoverSize, type Cover } from "./cover";
+  import { CoverMesh, readPanorama } from "./coverMesh";
   import { rotation, turnFront } from "./rotation";
   import type { VideoGeometry } from "./video";
   import { aspects, outputSize, type Aspect, type FlatView } from "./view";
 
-  let { url = "", name, video, geometry: videoGeometry, sourceWidth, destination = "", saving = false, correction = null, onSave, onChooseDestination, onCorrect }: {
+  let { url = "", name, video, geometry: videoGeometry, sourceWidth, destination = "", saving = false, correction = null, cover = null, latestCover = defaultCover, latestLogo = null, onSave, onChooseDestination, onCorrect, onCover, onChooseLogo }: {
     url?: string;
     name: string;
     video?: HTMLVideoElement;
@@ -27,6 +30,15 @@
     correction?: Correction | null;
     /** Offers to change the front and horizon. */
     onCorrect?: (correction: Correction | null) => void;
+    /** Hides the bottom of the corrected panorama. */
+    cover?: Cover | null;
+    /** The cover and logo used last, on any photo. */
+    latestCover?: Cover;
+    latestLogo?: string | null;
+    /** Offers to hide the bottom. */
+    onCover?: (cover: Cover | null) => void;
+    /** Asks for an image and uses it as the logo of a cover with this size. */
+    onChooseLogo?: (size: number) => void;
   } = $props();
 
   const defaultFov = 70;
@@ -55,11 +67,19 @@
   const current = $derived(correction ?? uncorrected);
   // Straight ahead at the level horizon, below the centre when looking up.
   const horizonTop = $derived(size.height / 2 * (1 + Math.tan(pitch * radians) / Math.tan(fov * radians / 2)));
+  // The view to return to, as the bottom is shown while its cover is changed.
+  let covering = $state<{ yaw: number; pitch: number } | null>(null);
+  let coverError = $state("");
+  let logoImage = $state.raw<HTMLImageElement | null>(null);
+  let panorama = $state.raw<ImageData | null>(null);
+  const coverSize = $derived(cover?.size ?? latestCover.size);
+  const coverStyle = $derived(!cover ? "none" : cover.logo ? "logo" : "blur");
   const pointers = new Map<number, { x: number; y: number }>();
   let dragging = $state(false);
   let loading = $state(true);
   let error = $state("");
   let redraw = () => {};
+  let coverMesh = $state.raw<CoverMesh | null>(null);
 
   function look(dx: number, dy: number) {
     yaw = (yaw + dx) % 360;
@@ -90,6 +110,23 @@
     canvas.focus({ preventScroll: true });
   }
 
+  function toggleCovering(next: boolean) {
+    if (next) {
+      covering = { yaw, pitch };
+      pitch = -90;
+    } else if (covering) {
+      ({ yaw, pitch } = covering);
+      covering = null;
+    }
+    redraw();
+    canvas.focus({ preventScroll: true });
+  }
+
+  function useLogo() {
+    if (latestLogo) onCover?.({ size: coverSize, logo: latestLogo });
+    else onChooseLogo?.(coverSize);
+  }
+
   function correct(next: Correction) {
     onCorrect?.(next.heading || next.tilt || next.roll ? next : null);
   }
@@ -113,10 +150,11 @@
     input.value = String(current[axis]);
   }
 
-  function correctionKeydown(event: KeyboardEvent) {
+  function closeOnEscape(event: KeyboardEvent) {
     if (event.key !== "Escape") return;
     event.preventDefault();
-    toggleCorrecting(false);
+    if (covering) toggleCovering(false);
+    else toggleCorrecting(false);
   }
 
   function save() {
@@ -125,7 +163,7 @@
 
   function reset() {
     yaw = 0;
-    pitch = 0;
+    pitch = covering ? -90 : 0;
     fov = defaultFov;
     redraw();
   }
@@ -180,6 +218,7 @@
       case "Escape":
         if (aspect) toggleFrame(null);
         else if (correcting) toggleCorrecting(false);
+        else if (covering) toggleCovering(false);
         else return;
         break;
       default: return;
@@ -256,6 +295,38 @@
     redraw();
   });
 
+  // Decode and scale the logo natively, like for an export.
+  const logo = $derived(cover?.logo ?? null);
+  $effect(() => {
+    const path = logo;
+    let stale = false;
+    logoImage = null;
+    coverError = "";
+    if (path) void (async () => {
+      try {
+        const image = new Image();
+        image.src = await invoke<string>("cover_logo", { path });
+        await image.decode();
+        if (!stale) logoImage = image;
+      } catch (reason) {
+        if (!stale) coverError = String(reason);
+      }
+    })();
+    return () => { stale = true; };
+  });
+
+  $effect(() => {
+    coverMesh?.setLogo(logoImage);
+    redraw();
+  });
+
+  $effect(() => {
+    if (!coverMesh) return;
+    coverMesh.visible = !!cover && !!panorama;
+    if (cover && panorama) coverMesh.update(panorama, cover.size, rotation(current));
+    redraw();
+  });
+
   onMount(() => {
     let renderer: WebGLRenderer;
     try {
@@ -288,6 +359,12 @@
     const sphere = new Mesh(geometry, material);
     const panoramaCentre = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -Math.PI / 2);
     scene.add(sphere);
+    const bottom = onCover ? new CoverMesh() : null;
+    if (bottom) {
+      bottom.setAnisotropy(renderer.capabilities.getMaxAnisotropy());
+      scene.add(bottom);
+      coverMesh = bottom;
+    }
     const direction = new Vector3();
     let disposed = false;
     let frame = 0;
@@ -342,6 +419,7 @@
       loaded.anisotropy = renderer.capabilities.getMaxAnisotropy();
       material.map = loaded;
       material.needsUpdate = true;
+      if (bottom) panorama = readPanorama(loaded.image);
       textureReady = true;
       loading = false;
       redraw();
@@ -392,6 +470,8 @@
       canvas.removeEventListener("webglcontextlost", contextLost);
       canvas.removeEventListener("webglcontextrestored", contextRestored);
       if (video) for (const event of videoEvents) video.removeEventListener(event, videoFrame);
+      coverMesh = null;
+      bottom?.dispose();
       texture.dispose();
       material.dispose();
       geometry.dispose();
@@ -406,9 +486,9 @@
   <label class="angle" {title}>
     <span>{label}</span>
     <input type="range" min="-30" max="30" step="0.1" value={current[axis]} aria-label={`${label} slider`}
-      oninput={event => correct({ ...current, [axis]: event.currentTarget.valueAsNumber })} onkeydown={correctionKeydown} />
+      oninput={event => correct({ ...current, [axis]: event.currentTarget.valueAsNumber })} onkeydown={closeOnEscape} />
     <input type="number" min={-limit} max={limit} step="0.1" value={current[axis]} aria-label={`${label} in degrees`}
-      onchange={event => enterAngle(event.currentTarget, axis, limit)} onkeydown={correctionKeydown} />
+      onchange={event => enterAngle(event.currentTarget, axis, limit)} onkeydown={closeOnEscape} />
     <span aria-hidden="true">°</span>
   </label>
 {/snippet}
@@ -440,13 +520,15 @@
     {:else if correcting}
       <div class="guide horizon" style:top={`${horizonTop}px`}></div>
       <div class="guide front"></div>
-    {:else}
+    {:else if !covering}
       <div class="controls overlay" role="group" aria-label="360-degree view controls">
         {@render zoomControls()}
         {#if onCorrect}<button class={["reset", { active: !!correction }]} onclick={() => toggleCorrecting(true)} title={correction ? "This photo has its own front or horizon" : "Set the front of this photo and correct its horizon"}>Front & horizon…</button>{/if}
+        {#if onCover}<button class={["reset", { active: !!cover }]} onclick={() => toggleCovering(true)} title={cover ? "The bottom of this photo is hidden" : "Hide the tripod or hand at the bottom of this photo"}>Hide bottom…</button>{/if}
         {#if onSave}<button class="reset" onclick={() => toggleFrame("16:9")} title="Frame this view and save it as a flat photo">Save view…</button>{/if}
       </div>
-      <div class="hint">Drag to look around · Scroll to zoom</div>
+      {#if coverError}<div class="hint failed" role="alert" title={coverError}>{coverError}</div>
+      {:else}<div class="hint">Drag to look around · Scroll to zoom</div>{/if}
     {/if}
   </div>
   {#if frame && !loading && !error}
@@ -479,12 +561,32 @@
         <button class="primary" onclick={() => toggleCorrecting(false)}>Done</button>
       </div>
     </div>
+  {:else if covering && !loading && !error}
+    <div class="framing" role="group" aria-label="Hide the bottom">
+      <div class="controls" role="group" aria-label="Cover">
+        <button class={["reset", { active: coverStyle === "none" }]} aria-pressed={coverStyle === "none"} title="Show the bottom" onclick={() => onCover?.(null)}>None</button>
+        <button class={["reset", { active: coverStyle === "blur" }]} aria-pressed={coverStyle === "blur"} title="Blur the bottom" onclick={() => onCover?.({ size: coverSize, logo: null })}>Blur</button>
+        <button class={["reset", { active: coverStyle === "logo" }]} aria-pressed={coverStyle === "logo"} title="Show an image on top of the blur" onclick={useLogo}>Logo</button>
+      </div>
+      <div class="angles">
+        <label class="angle" title="Width of the hidden part, seen from the camera">
+          <span>Size</span>
+          <input type="range" min={minCoverSize} max={maxCoverSize} step="1" value={coverSize} disabled={!cover}
+            oninput={event => cover && onCover?.({ ...cover, size: event.currentTarget.valueAsNumber })} onkeydown={closeOnEscape} />
+          <output>{coverSize}°</output>
+        </label>
+        {#if cover?.logo}<button class="folder" title={cover.logo} onclick={() => onChooseLogo?.(coverSize)}>{cover.logo.split("/").pop()} · Change…</button>{/if}
+      </div>
+      <div class="controls" role="group" aria-label="360-degree view controls">{@render zoomControls()}</div>
+      <div class="actions"><button class="primary" onclick={() => toggleCovering(false)}>Done</button></div>
+      {#if coverError}<p class="failed" role="alert">{coverError}</p>{/if}
+    </div>
   {/if}
 </div>
 
 <style>
   .panorama { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; background: #0c1016; }
-  .stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+  .stage { container-type: inline-size; position: relative; flex: 1; min-height: 0; overflow: hidden; }
   canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; outline: none; }
   canvas.dragging { cursor: grabbing; }
   canvas:focus-visible { outline: 2px solid #a9c0ff; outline-offset: -2px; }
@@ -499,6 +601,11 @@
   .controls button { border: 0; border-right: 1px solid #536075; min-width: 42px; height: 40px; background: transparent; font-size: 22px; color: #e0e5ef; }
   .controls button:hover:not(:disabled) { background: #35445b; }
   .controls .reset { padding: 0 14px; font-size: 12px; font-weight: 600; }
+  /* Fit every button beside the library in the smallest window. */
+  @container (max-width: 540px) {
+    .overlay button { min-width: 36px; }
+    .overlay .reset { padding: 0 7px; }
+  }
   .controls button:last-child { border-right: 0; }
   .controls button.active { background: #384c70; color: #e1ebff; }
   .framing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-top: 1px solid #303844; background: #171c24; font-size: 12px; }
@@ -507,6 +614,8 @@
   .angle { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 190px; max-width: 320px; color: #b9c5d8; }
   .angle input[type="range"] { flex: 1; min-width: 70px; accent-color: #a9c0ff; }
   .angle input[type="number"] { width: 62px; padding: 6px; border: 1px solid #415068; border-radius: 5px; background: #11151b; color: #e0e5ef; font: inherit; font-variant-numeric: tabular-nums; }
+  .angle output { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+  .framing p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
   .output { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 110px; color: #b9c5d8; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .folder { max-width: 100%; padding: 0; border: 0; background: transparent; color: #9db7ff; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
   .folder:hover:not(:disabled) { text-decoration: underline; }
@@ -517,4 +626,6 @@
   .primary { background: #a9c0ff; border: 1px solid #a9c0ff; color: #152344; }
   .primary:hover:not(:disabled) { background: #c2d1ff; }
   .hint { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); color: #e6ebf4; text-shadow: 0 1px 3px #000; font-size: 11px; white-space: nowrap; pointer-events: none; }
+  .hint.failed { max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
+  .failed { color: #ffb4a9; }
 </style>

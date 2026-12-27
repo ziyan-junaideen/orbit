@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use orbit_lib::stitching::{Correction, StitchOptions, export_insp};
+use orbit_lib::stitching::{Correction, Cover, StitchOptions, export_insp};
 
 #[derive(Parser)]
 #[command(about = "Stitch an Insta360 ONE INSP photo into a 360° JPEG", version)]
@@ -29,6 +29,12 @@ struct Args {
     /// Degrees to turn the scene clockwise at the front.
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     roll: f32,
+    /// Hide the bottom with a round blur of this many degrees, from 10 to 120.
+    #[arg(long, value_name = "DEGREES")]
+    cover: Option<f32>,
+    /// PNG or JPEG image to show on the cover.
+    #[arg(long, value_name = "IMAGE", requires = "cover")]
+    logo: Option<PathBuf>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -45,6 +51,10 @@ fn main() -> anyhow::Result<()> {
                 tilt: args.tilt,
                 roll: args.roll,
             },
+            cover: args.cover.map(|size| Cover {
+                size,
+                logo: args.logo,
+            }),
         },
     )?;
     println!(

@@ -5,8 +5,9 @@
   import { open } from "@tauri-apps/plugin-dialog";
 
   import type { Correction } from "./correction";
+  import { coverLabel, type Cover } from "./cover";
 
-  type Media = { name: string; path: string; kind: string; size: number; correction: Correction | null };
+  type Media = { name: string; path: string; kind: string; size: number; correction: Correction | null; cover: Cover | null };
   type ExportResult =
     | { status: "exported"; output: string; width: number; height: number }
     | { status: "skipped"; output: string }
@@ -18,8 +19,9 @@
     | { type: "finished"; index: number; result: ExportResult }
     | { type: "progress"; index: number; fraction: number };
 
-  let { media, destination, deviceRemoved, onDestinationChange, onExported, onClose }: {
+  let { media, latestCover, destination, deviceRemoved, onDestinationChange, onExported, onClose }: {
     media: Media[];
+    latestCover: Cover;
     destination: string;
     deviceRemoved: boolean;
     onDestinationChange: (path: string) => void;
@@ -31,6 +33,7 @@
   let items = $state<Item[]>(untrack(() => media.map(item => ({ ...item, result: { status: "pending" } }))));
   let folder = $state(untrack(() => destination));
   let existing = $state<"skip" | "keepBoth">("skip");
+  let coverAll = $state(false);
   let choosing = $state(false);
   let running = $state(false);
   let started = $state(false);
@@ -59,6 +62,8 @@
   const otherResults = $derived([[skipped, "skipped"], [failed, "failed"], [cancelled, "cancelled"]]
     .filter(([count]) => count).map(([count, label]) => `${count} ${label}`).join(" · "));
   const videos = $derived(items.filter(item => item.kind === "insv").length);
+  const covered = $derived(items.filter(item => item.cover).length);
+  const photos = $derived(items.length - videos);
   const noun = $derived(videos === 0 ? "photo" : videos === items.length ? "video" : "file");
 
   onMount(() => dialog.showModal());
@@ -107,12 +112,17 @@
     }
   }
 
+  // Photos with a cover of their own keep it.
+  function coverFor(item: Item) {
+    return item.kind === "insp" ? item.cover ?? (coverAll ? latestCover : null) : null;
+  }
+
   async function startExport() {
     if (deviceRemoved || running || choosing || !folder || !remaining) return;
     const isDone = (item: Item) => item.result.status === "exported" || item.result.status === "skipped";
     const pending = items.filter(item => !isDone(item));
     // Send every file, as the names of the others depend on finished ones.
-    const inputs = items.map(item => ({ path: item.path, correction: item.correction, done: isDone(item) }));
+    const inputs = items.map(item => ({ path: item.path, correction: item.correction, cover: coverFor(item), done: isDone(item) }));
     for (const item of pending) { item.result = { status: "pending" }; item.fraction = 0; }
     const request = ++run;
     running = true;
@@ -195,6 +205,16 @@
       <label><input type="radio" value="keepBoth" bind:group={existing} /> Keep both</label>
     </fieldset>
     <p>{existing === "skip" ? "Files that are already in the folder are not exported again." : "A new export gets a number if its name is taken, such as photo-2.jpg."} Existing files are never replaced.</p>
+    {#if photos > covered}
+      <fieldset disabled={running || choosing || remaining === 0}>
+        <legend>Hide the bottom</legend>
+        <label><input type="radio" value={false} bind:group={coverAll} /> {photos === 1 ? "No" : "Only where set"}</label>
+        <label><input type="radio" value={true} bind:group={coverAll} /> {photos === 1 ? "Yes" : "All photos"}</label>
+      </fieldset>
+      <p>{#if coverAll}{covered ? "Photos without a cover of their own get" : photos === 1 ? "The photo gets" : "Every photo gets"} {coverLabel(latestCover)}. Change it with Hide bottom… in the 360° preview.
+        {:else if covered}{covered} of {photos} photos {covered === 1 ? "has" : "have"} a cover.
+        {:else}Covers the tripod or hand with a round blur or your logo.{/if}</p>
+    {/if}
   </section>
 
   {#if attempted}

@@ -1,31 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
+import { savePhotoSetting, savedPhotoSettings } from "./photoSettings";
 
 /** A manual front and horizon in degrees, on top of automatic levelling. */
 export type Correction = { heading: number; tilt: number; roll: number };
 
 const storageName = "orbit.corrections";
 
+function readCorrection(value: unknown): Correction | null {
+  const { heading, tilt, roll } = (value ?? {}) as Partial<Correction>;
+  return Number.isFinite(heading) && Number.isFinite(tilt) && Number.isFinite(roll)
+    ? { heading, tilt, roll } as Correction : null;
+}
+
 /** Corrections by the `fileKey` of their photos. */
-export function savedCorrections(): Map<string, Correction> {
-  const corrections = new Map<string, Correction>();
-  try {
-    const saved: Record<string, Partial<Correction> | null> = JSON.parse(localStorage.getItem(storageName) ?? "{}");
-    for (const [key, value] of Object.entries(saved)) {
-      const { heading, tilt, roll } = value ?? {};
-      if (Number.isFinite(heading) && Number.isFinite(tilt) && Number.isFinite(roll)) {
-        corrections.set(key, { heading, tilt, roll } as Correction);
-      }
-    }
-  } catch { /* Orbit works without webview storage. */ }
-  return corrections;
+export function savedCorrections() {
+  return savedPhotoSettings(storageName, readCorrection);
 }
 
 export function saveCorrection(key: string, correction: Correction | null) {
-  // Read again, as another Orbit window may have saved other photos.
-  const saved = savedCorrections();
-  if (correction) saved.set(key, correction);
-  else saved.delete(key);
-  try {
-    localStorage.setItem(storageName, JSON.stringify(Object.fromEntries(saved)));
-  } catch { /* Keep it for this session. */ }
+  savePhotoSetting(storageName, readCorrection, key, correction);
 }

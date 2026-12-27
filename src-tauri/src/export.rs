@@ -17,7 +17,7 @@ use tauri::{State, async_runtime::spawn_blocking, ipc::Channel};
 use crate::library;
 use crate::publish::{AlreadyExists, Existing, numbered};
 use crate::stitching::{
-    Cancelled, Correction, FlatView, StitchOptions, export_insp_cancellable,
+    Cancelled, Correction, Cover, FlatView, StitchOptions, export_insp_cancellable,
     stitch_bytes_cancellable, write_view,
 };
 use crate::video::{VideoOptions, export_insv_cancellable};
@@ -78,11 +78,12 @@ pub enum ExportUpdate {
     Progress { index: usize, fraction: f64 },
 }
 
-/// A photo or video to export. Corrections apply to photos.
+/// A photo or video to export. Corrections and covers apply to photos.
 #[derive(Clone, Deserialize)]
 pub struct ExportInput {
     path: PathBuf,
     correction: Option<Correction>,
+    cover: Option<Cover>,
     /// Finished in an earlier attempt. Retries still include these files, so
     /// that every file keeps the name it was given in the first attempt.
     #[serde(default)]
@@ -151,9 +152,10 @@ fn output_names(inputs: &[ExportInput]) -> Vec<Result<PathBuf>> {
         .collect()
 }
 
-fn stitch_options(correction: Option<Correction>) -> StitchOptions {
+fn stitch_options(correction: Option<Correction>, cover: Option<Cover>) -> StitchOptions {
     StitchOptions {
         correction: correction.unwrap_or_default(),
+        cover,
         ..Default::default()
     }
 }
@@ -162,6 +164,7 @@ fn export_media(
     ExportInput {
         path: input,
         correction,
+        cover,
         ..
     }: &ExportInput,
     output: &Path,
@@ -171,7 +174,7 @@ fn export_media(
 ) -> Result<ExportResult> {
     let extension = input.extension().context("Missing media extension")?;
     let (output, dimensions) = if extension.eq_ignore_ascii_case("insp") {
-        let options = stitch_options(*correction);
+        let options = stitch_options(*correction, cover.clone());
         export_insp_cancellable(input, output, existing, options, cancelled)?
     } else {
         let options = VideoOptions::default();
@@ -201,12 +204,13 @@ pub struct SavedView {
 
 /// Save the framed part of an INSP photo or JPEG photo sphere as a flat JPEG,
 /// rendered from the full-resolution source. The view is relative to the
-/// corrected front and horizon of an INSP photo.
+/// corrected front and horizon of an INSP photo, and includes its cover.
 fn save_flat_view(
     input: &Path,
     destination: &Path,
     view: FlatView,
     correction: Option<Correction>,
+    cover: Option<Cover>,
     cancelled: &AtomicBool,
 ) -> Result<SavedView> {
     view.validate()?;
@@ -216,7 +220,8 @@ fn save_flat_view(
     let read = || fs::read(input).with_context(|| format!("Could not read {}", input.display()));
     let (source, panorama, profile) = if extension.eq_ignore_ascii_case("insp") {
         let source = read()?;
-        let panorama = stitch_bytes_cancellable(&source, stitch_options(correction), cancelled)?;
+        let options = stitch_options(correction, cover);
+        let panorama = stitch_bytes_cancellable(&source, options, cancelled)?;
         (source, panorama, None)
     } else if extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg") {
         let source = read()?;
@@ -346,10 +351,13 @@ pub async fn save_view(
     destination: PathBuf,
     view: FlatView,
     correction: Option<Correction>,
+    cover: Option<Cover>,
     state: State<'_, ExportState>,
 ) -> Result<SavedView, String> {
     state
-        .run(move |cancelled| save_flat_view(&input, &destination, view, correction, cancelled))
+        .run(move |cancelled| {
+            save_flat_view(&input, &destination, view, correction, cover, cancelled)
+        })
         .await
 }
 
@@ -425,6 +433,7 @@ mod tests {
         let input = |path: &PathBuf| ExportInput {
             path: path.clone(),
             correction: None,
+            cover: None,
             done: false,
         };
         paths.iter().map(input).collect()
@@ -499,11 +508,81 @@ mod tests {
         };
         let save = |correction| {
             let view = view(0.0, "1:1");
-            save_flat_view(&turned, destination.path(), view, correction, &cancelled).unwrap()
+            save_flat_view(
+                &turned,
+                destination.path(),
+                view,
+                correction,
+                None,
+                &cancelled,
+            )
+            .unwrap()
         };
         assert!(is_red(front(&save(Some(correction)).output)));
         assert!(is_blue(front(&save(None).output)));
         assert_eq!(fs::read(&turned).unwrap(), original);
+    }
+
+    #[test]
+    fn batch_and_views_cover_the_corrected_bottom() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let logo = source.path().join("logo.png");
+        RgbImage::from_pixel(64, 64, Rgb([20, 220, 20]))
+            .save(&logo)
+            .unwrap();
+        let covered = two_sided_photo(source.path(), "covered.insp");
+        // Looking up at the front moves another part of the photo to the bottom.
+        let correction = serde_json::json!({ "heading": 0.0, "tilt": 40.0, "roll": 10.0 });
+        let missing = source.path().join("missing.png");
+        // The same values that the frontend sends.
+        let inputs = serde_json::from_value(serde_json::json!([
+            { "path": covered, "correction": correction, "cover": { "size": 60.0, "logo": logo } },
+            { "path": two_sided_photo(source.path(), "plain.insp"), "correction": correction, "cover": null },
+            { "path": two_sided_photo(source.path(), "failed.insp"), "cover": { "size": 60.0, "logo": missing } },
+        ]))
+        .unwrap();
+        let results = export(inputs, destination.path(), ExistingFiles::Skip);
+        assert!(
+            matches!(&results[2], ExportResult::Failed { error } if error.contains("missing.png"))
+        );
+
+        let open = |name: &str| {
+            let image = image::open(destination.path().join(name)).unwrap();
+            image.into_rgb8()
+        };
+        let is_green = |pixel: &Rgb<u8>| pixel[1] > 180 && pixel[0] < 60 && pixel[2] < 60;
+        let (covered_image, plain) = (open("covered.jpg"), open("plain.jpg"));
+        assert!((0..320).all(|col| is_green(covered_image.get_pixel(col, 158))));
+        assert!(!(0..320).any(|col| is_green(plain.get_pixel(col, 158))));
+        // Everything more than 30 degrees from the bottom is unchanged, apart
+        // from JPEG blocks that contain the edge.
+        for (col, row, pixel) in covered_image.enumerate_pixels() {
+            assert!(row >= 128 || pixel == plain.get_pixel(col, row));
+        }
+
+        let down = serde_json::from_value(serde_json::json!({
+            "yaw": 0.0, "pitch": -90.0, "fov": 60.0, "aspect": "1:1",
+        }))
+        .unwrap();
+        let correction = serde_json::from_value(correction).unwrap();
+        let cover = Cover {
+            size: 60.0,
+            logo: Some(logo),
+        };
+        let saved = save_flat_view(
+            &covered,
+            destination.path(),
+            down,
+            correction,
+            Some(cover),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let saved = image::open(saved.output).unwrap().into_rgb8();
+        assert!(is_green(
+            saved.get_pixel(saved.width() / 2, saved.height() / 2)
+        ));
     }
 
     #[test]
@@ -866,6 +945,7 @@ mod tests {
                 directory.path(),
                 view(0.0, aspect),
                 None,
+                None,
                 &cancelled,
             )
             .unwrap();
@@ -936,9 +1016,15 @@ mod tests {
 
         // Looking back shows the panorama's outer edges joined together.
         for (yaw, color) in [(0.0, 2), (180.0, 0)] {
-            let saved =
-                save_flat_view(&input, directory.path(), view(yaw, "1:1"), None, &cancelled)
-                    .unwrap();
+            let saved = save_flat_view(
+                &input,
+                directory.path(),
+                view(yaw, "1:1"),
+                None,
+                None,
+                &cancelled,
+            )
+            .unwrap();
             let bytes = fs::read(&saved.output).unwrap();
             assert!(
                 image::load_from_memory(&bytes)
@@ -975,6 +1061,7 @@ mod tests {
             directory.path(),
             view(0.0, "1:1"),
             None,
+            None,
             &cancelled,
         )
         .unwrap_err()
@@ -985,6 +1072,7 @@ mod tests {
                 &directory.path().join("clip.insv"),
                 directory.path(),
                 view(0.0, "1:1"),
+                None,
                 None,
                 &cancelled
             )
